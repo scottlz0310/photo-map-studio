@@ -125,6 +125,118 @@ public sealed class OpenMapTilesTileBoundaryTests
     }
 
     [Theory]
+    [InlineData("path", false, 1, false)]
+    [InlineData("path", false, 4, true)]
+    [InlineData("track", false, 1, false)]
+    [InlineData("track", false, 4, true)]
+    [InlineData("path", true, 1, false)]
+    [InlineData("track", true, 4, true)]
+    public async Task 片方のタイルにだけある境界上ちょうどの破線が消えない(string roadClass, bool horizontalBoundary, int bandCount, bool parallelLabels)
+    {
+        // 左（または上）タイルの右端・下端ちょうど（4096）に破線があり、右（または下）タイルには別の道路だけがある
+        const int TileZoom = 14;
+        const int TileX = 100;
+        const int TileY = 100;
+        int width = horizontalBoundary ? 64 : 129;
+        int height = horizontalBoundary ? 129 : 64;
+        byte[] first = MvtTestTile.CreateTransportation((roadClass,
+            horizontalBoundary ? [(0, 4096), (4096, 4096)] : [(4096, 0), (4096, 4096)]));
+        byte[] second = MvtTestTile.CreateTransportation(("minor",
+            horizontalBoundary ? [(0, 2048), (4096, 2048)] : [(2048, 0), (2048, 4096)]));
+        int nextX = horizontalBoundary ? TileX : TileX + 1;
+        int nextY = horizontalBoundary ? TileY + 1 : TileY;
+        double n = Math.Pow(2, TileZoom);
+        double centreX = TileX + (horizontalBoundary ? 0.5 : 1.0);
+        double centreY = TileY + (horizontalBoundary ? 1.0 : 0.5);
+        double longitude = (centreX / n * 360.0) - 180.0;
+        double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * centreY / n)))) * 180.0 / Math.PI;
+        var request = new VectorViewRequest(latitude, longitude, 15, width, height)
+        {
+            BandCount = bandCount,
+            ParallelLabels = parallelLabels,
+        };
+
+        using var style = new OpenMapTilesStyle();
+        var renderer = new VectorMapRenderer(
+            new MockVectorTileSource(TileZoom, (_, x, y) => x == TileX && y == TileY ? first : x == nextX && y == nextY ? second : null),
+            style);
+        using VectorViewResult result = await renderer.RenderViewAsync(request);
+        using SKBitmap bitmap = SKBitmap.FromImage(result.Image);
+
+        int center = (horizontalBoundary ? height : width) / 2;
+        int paintedPixels = 0;
+        for (int cross = center - 3; cross <= center + 3; cross++)
+        {
+            for (int along = 0; along < 64; along++)
+            {
+                SKColor pixel = horizontalBoundary ? bitmap.GetPixel(along, cross) : bitmap.GetPixel(cross, along);
+                if (pixel != BackgroundColor)
+                {
+                    paintedPixels++;
+                }
+            }
+        }
+
+        // 修正前は 0 画素に消えていた。長さ 64px の破線（線 4・間 3 で約 37px 以上）が描かれること
+        Assert.True(paintedPixels >= 30, $"paintedPixels={paintedPixels}");
+    }
+
+    [Theory]
+    [InlineData("path", false, 1, false)]
+    [InlineData("track", false, 4, true)]
+    [InlineData("path", true, 1, false)]
+    [InlineData("track", true, 4, true)]
+    public async Task 両方のタイルの境界上ちょうどに同じ破線があっても二重描画で隙間が埋まらない(string roadClass, bool horizontalBoundary, int bandCount, bool parallelLabels)
+    {
+        // 左（または上）タイルの 4096 と、右（または下）タイルの 0 の両方に同じ破線がある（位相がずれるよう始点を変える）
+        const int TileZoom = 14;
+        const int TileX = 100;
+        const int TileY = 100;
+        int width = horizontalBoundary ? 128 : 64;
+        int height = horizontalBoundary ? 64 : 128;
+        byte[] first = MvtTestTile.CreateTransportation((roadClass,
+            horizontalBoundary ? [(0, 4096), (4096, 4096)] : [(4096, 0), (4096, 4096)]));
+        byte[] second = MvtTestTile.CreateTransportation((roadClass,
+            horizontalBoundary ? [(24, 0), (4096, 0)] : [(0, 24), (0, 4096)]));
+        int nextX = horizontalBoundary ? TileX : TileX + 1;
+        int nextY = horizontalBoundary ? TileY + 1 : TileY;
+        double n = Math.Pow(2, TileZoom);
+        double centreX = TileX + (horizontalBoundary ? 0.5 : 1.0);
+        double centreY = TileY + (horizontalBoundary ? 1.0 : 0.5);
+        double longitude = (centreX / n * 360.0) - 180.0;
+        double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * centreY / n)))) * 180.0 / Math.PI;
+        var request = new VectorViewRequest(latitude, longitude, 16, width, height)
+        {
+            BandCount = bandCount,
+            ParallelLabels = parallelLabels,
+        };
+
+        using var style = new OpenMapTilesStyle();
+        var renderer = new VectorMapRenderer(
+            new MockVectorTileSource(TileZoom, (_, x, y) => x == TileX && y == TileY ? first : x == nextX && y == nextY ? second : null),
+            style);
+        using VectorViewResult result = await renderer.RenderViewAsync(request);
+        using SKBitmap bitmap = SKBitmap.FromImage(result.Image);
+
+        int center = (horizontalBoundary ? height : width) / 2;
+        int length = horizontalBoundary ? width : height;
+        int longestRun = 0;
+        int run = 0;
+        int gaps = 0;
+        for (int along = 0; along < length; along++)
+        {
+            SKColor pixel = horizontalBoundary ? bitmap.GetPixel(along, center) : bitmap.GetPixel(center, along);
+            bool isBackground = pixel == BackgroundColor;
+            run = isBackground ? 0 : run + 1;
+            gaps += isBackground ? 1 : 0;
+            longestRun = Math.Max(longestRun, run);
+        }
+
+        Assert.InRange(longestRun, 1, 13);
+        Assert.InRange(gaps, length / 5, length / 2);
+    }
+
+    [Theory]
     [InlineData("track", 1, false)]
     [InlineData("track", 4, true)]
     [InlineData("path", 1, false)]

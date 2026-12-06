@@ -150,17 +150,17 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tile);
 
-        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipDashedToTile: false, cancellationToken);
+        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipDashedToTile: false, default, cancellationToken);
         this.RenderRoadFillsCore(canvas, tile, tileScale, zoom, cancellationToken);
-        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipDashedToTile: false, cancellationToken);
+        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipDashedToTile: false, default, cancellationToken);
     }
 
-    void IMultiPassLineStyle.RenderUnderlayAndRoadCasings(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
+    void IMultiPassLineStyle.RenderUnderlayAndRoadCasings(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, TileNeighbors neighbors, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tile);
 
-        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipDashedToTile: true, cancellationToken);
+        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipDashedToTile: true, neighbors, cancellationToken);
     }
 
     void IMultiPassLineStyle.RenderRoadFills(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
@@ -171,15 +171,15 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         this.RenderRoadFillsCore(canvas, tile, tileScale, zoom, cancellationToken);
     }
 
-    void IMultiPassLineStyle.RenderOverlayLines(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
+    void IMultiPassLineStyle.RenderOverlayLines(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, TileNeighbors neighbors, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tile);
 
-        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipDashedToTile: true, cancellationToken);
+        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipDashedToTile: true, neighbors, cancellationToken);
     }
 
-    private void RenderUnderlayAndRoadCasingsCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, bool clipDashedToTile, CancellationToken cancellationToken)
+    private void RenderUnderlayAndRoadCasingsCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, bool clipDashedToTile, TileNeighbors neighbors, CancellationToken cancellationToken)
     {
         // 描画先の範囲（タイル座標）と交わらない地物は描かない（出力は変わらない）。縁の半透明画素の分として 2px を足す
         var view = this.CreateView(canvas, tileScale, cancellationToken);
@@ -203,6 +203,8 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             LayerBounds bounds = LayerBounds.For(boundaries);
             float margin = view.StrokeMargin(boundary.StrokeWidth);
             var area = new SKRect(view.Clip.Left - margin, view.Clip.Top - margin, view.Clip.Right + margin, view.Clip.Bottom + margin);
+            VectorTileLayer? rightBoundaries = clipDashedToTile ? neighbors.Right?.GetLayer("boundary") : null;
+            VectorTileLayer? bottomBoundaries = clipDashedToTile ? neighbors.Bottom?.GetLayer("boundary") : null;
             for (int i = 0; i < boundaries.Features.Count; i++)
             {
                 view.ThrowIfCancellationRequested();
@@ -212,7 +214,9 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 {
                     if (clipDashedToTile)
                     {
-                        TileLineClipper.DrawClippedDashedFeature(canvas, feature, boundary, dashOn, dashOff, boundaries.Extent, area);
+                        TileLineClipper.DrawClippedDashedFeature(
+                            canvas, feature, boundary, dashOn, dashOff, boundaries.Extent, area,
+                            rightBoundaries, bottomBoundaries, static f => f.GetInt64("admin_level") is <= 4);
                     }
                     else
                     {
@@ -226,7 +230,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         if (roadLayer is not null)
         {
             // 林道は舗装路の下に描く（交差部で舗装路の中塗りが残る）
-            RenderTracks(canvas, roadLayer, railway, tileScale, zoom, view, clipDashedToTile);
+            RenderTracks(canvas, roadLayer, railway, tileScale, zoom, view, clipDashedToTile, neighbors);
             RenderRoads(canvas, roadLayer, tileScale, zoom, view, drawCasing: true, drawFill: false);
         }
     }
@@ -243,7 +247,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         RenderRoads(canvas, roadLayer, tileScale, zoom, view, drawCasing: false, drawFill: true);
     }
 
-    private void RenderOverlayLinesCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, bool clipDashedToTile, CancellationToken cancellationToken)
+    private void RenderOverlayLinesCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, bool clipDashedToTile, TileNeighbors neighbors, CancellationToken cancellationToken)
     {
         var view = this.CreateView(canvas, tileScale, cancellationToken);
 
@@ -253,6 +257,8 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         VectorTileLayer? roadLayer = tile.GetLayer("transportation");
         if (roadLayer is not null)
         {
+            VectorTileLayer? rightRoads = clipDashedToTile ? neighbors.Right?.GetLayer("transportation") : null;
+            VectorTileLayer? bottomRoads = clipDashedToTile ? neighbors.Bottom?.GetLayer("transportation") : null;
             using SKPaint path = railway.Clone();
             path.Color = new SKColor(0xB9, 0x9C, 0x80, 160);
             path.StrokeWidth = 1.2f * Math.Max(1f, ZoomScale(zoom) * 0.45f) / tileScale;
@@ -269,10 +275,10 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 PathKind.Cycle => cyclePath,
                 PathKind.Foot => footPath,
                 _ => path,
-            }, clipDashedToTile);
+            }, clipDashedToTile, rightRoads, bottomRoads);
             if (zoom >= AerialwayMinZoom)
             {
-                RenderAerialways(canvas, roadLayer, tileScale, view, clipDashedToTile);
+                RenderAerialways(canvas, roadLayer, tileScale, view, clipDashedToTile, rightRoads, bottomRoads);
             }
 
             // 鉄道の実線本体はそのまま描き、白い破線の枕木だけタイル範囲へジオメトリクリップする
@@ -288,7 +294,9 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             {
                 RenderDashedPaths(canvas, roadLayer, ties, railDashOn, railDashOff, view,
                     feature => (feature.GetString("class") ?? string.Empty) is "rail" or "transit" or "subway" or "tram",
-                    clipToTileBounds: true);
+                    clipToTileBounds: true,
+                    rightNeighborLayer: rightRoads,
+                    bottomNeighborLayer: bottomRoads);
             }
             else
             {
@@ -600,7 +608,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
     /// 元のパスの始点からの距離で破線の位相を合わせて描く（見た目は同じ）。
     /// Skia は破線をパスの全長に対して生成するため、深いズームで長い小道の大半が画面外になると、画面外の区間の処理が支配的になる。
     /// </summary>
-    internal static void RenderDashedPaths(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, float dashOn, float dashOff, in TileView view, Func<VectorTileFeature, bool> include, Func<VectorTileFeature, SKPaint>? paintFor = null, bool clipToTileBounds = false)
+    internal static void RenderDashedPaths(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, float dashOn, float dashOff, in TileView view, Func<VectorTileFeature, bool> include, Func<VectorTileFeature, SKPaint>? paintFor = null, bool clipToTileBounds = false, VectorTileLayer? rightNeighborLayer = null, VectorTileLayer? bottomNeighborLayer = null)
     {
         LayerBounds bounds = LayerBounds.For(layer);
         float margin = view.StrokeMargin(paint.StrokeWidth);
@@ -618,7 +626,9 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             SKPaint featurePaint = paintFor?.Invoke(feature) ?? paint;
             if (clipToTileBounds)
             {
-                TileLineClipper.DrawClippedDashedFeature(canvas, feature, featurePaint, dashOn, dashOff, layer.Extent, area);
+                TileLineClipper.DrawClippedDashedFeature(
+                    canvas, feature, featurePaint, dashOn, dashOff, layer.Extent, area,
+                    rightNeighborLayer, bottomNeighborLayer, include);
                 continue;
             }
 
@@ -633,7 +643,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
     }
 
     /// <summary>林道を、小道より少し太く長い茶色の破線で描く。舗装路（casing つきの実線）とは区別できる。</summary>
-    private static void RenderTracks(SKCanvas canvas, VectorTileLayer layer, SKPaint basePaint, float tileScale, int zoom, in TileView view, bool clipToTileBounds)
+    private static void RenderTracks(SKCanvas canvas, VectorTileLayer layer, SKPaint basePaint, float tileScale, int zoom, in TileView view, bool clipToTileBounds, TileNeighbors neighbors)
     {
         using SKPaint track = basePaint.Clone();
         track.Color = TrackColor;
@@ -642,7 +652,12 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         float dashOff = TrackDashOff / tileScale;
         using SKPathEffect dash = SKPathEffect.CreateDash([dashOn, dashOff], 0);
         track.PathEffect = dash;
-        RenderDashedPaths(canvas, layer, track, dashOn, dashOff, view, feature => IsTrack(feature.GetString("class")), clipToTileBounds: clipToTileBounds);
+        VectorTileLayer? rightRoads = clipToTileBounds ? neighbors.Right?.GetLayer("transportation") : null;
+        VectorTileLayer? bottomRoads = clipToTileBounds ? neighbors.Bottom?.GetLayer("transportation") : null;
+        RenderDashedPaths(canvas, layer, track, dashOn, dashOff, view, feature => IsTrack(feature.GetString("class")),
+            clipToTileBounds: clipToTileBounds,
+            rightNeighborLayer: rightRoads,
+            bottomNeighborLayer: bottomRoads);
     }
 
     private static void DrawClippedDashedLines(SKCanvas canvas, VectorTileFeature feature, SKPaint paint, float dashOn, float dashOff, SKRect area)
@@ -831,7 +846,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         };
 
     /// <summary>索道（<c>transportation</c> の <c>class=aerialway</c>）を、灰色の線と等間隔の点で描く。</summary>
-    private static void RenderAerialways(SKCanvas canvas, VectorTileLayer layer, float tileScale, in TileView view, bool clipToTileBounds)
+    private static void RenderAerialways(SKCanvas canvas, VectorTileLayer layer, float tileScale, in TileView view, bool clipToTileBounds, VectorTileLayer? rightNeighborLayer, VectorTileLayer? bottomNeighborLayer)
     {
         using var line = new SKPaint { Color = new SKColor(0x55, 0x55, 0x55), Style = SKPaintStyle.Stroke, StrokeWidth = 1.2f / tileScale, IsAntialias = true };
         using var ticks = new SKPaint { Color = new SKColor(0x33, 0x33, 0x33), Style = SKPaintStyle.Stroke, StrokeWidth = 3.6f / tileScale, StrokeCap = SKStrokeCap.Round, IsAntialias = true };
@@ -854,7 +869,9 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             DrawFeatureLines(canvas, feature, line);
             if (clipToTileBounds)
             {
-                TileLineClipper.DrawClippedDashedFeature(canvas, feature, ticks, tickOn, tickOff, layer.Extent, area);
+                TileLineClipper.DrawClippedDashedFeature(
+                    canvas, feature, ticks, tickOn, tickOff, layer.Extent, area,
+                    rightNeighborLayer, bottomNeighborLayer, static f => f.GetString("class") == "aerialway");
             }
             else
             {

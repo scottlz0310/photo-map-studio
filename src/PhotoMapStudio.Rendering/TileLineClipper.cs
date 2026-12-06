@@ -8,6 +8,8 @@ namespace PhotoMapStudio.Rendering;
 /// MVT タイルの線分ジオメトリをタイル範囲 <c>[0, extent]</c> で幾何学的に切り抜くヘルパー。
 /// キャンバス自体をピクセル単位でクリップしないため、タイル境界ギリギリに片側タイルだけにある線のストローク幅を保持しつつ、
 /// 隣接タイルがバッファ（<c>&lt; 0</c> や <c>&gt; extent</c>）に持つ同じ破線の二重描画を防ぐ。
+/// 右端（<c>x == extent</c>）・下端（<c>y == extent</c>）ちょうどに沿う線分は、隣タイルの <c>0</c> 側に同じ条件の線分が
+/// 存在する区間だけを隣へ譲り、片側タイルにしかない地物を消さない。
 /// </summary>
 internal static class TileLineClipper
 {
@@ -21,9 +23,15 @@ internal static class TileLineClipper
         float dashOn,
         float dashOff,
         float extent,
-        SKRect visibleArea)
+        SKRect visibleArea,
+        VectorTileLayer? rightNeighborLayer = null,
+        VectorTileLayer? bottomNeighborLayer = null,
+        Func<VectorTileFeature, bool>? neighborInclude = null)
     {
         double period = dashOn + dashOff;
+        List<(double Start, double End)>? rightCovered = null;
+        List<(double Start, double End)>? bottomCovered = null;
+
         for (int p = 0; p < feature.GeometryParts.Count; p++)
         {
             IReadOnlyList<VectorPoint> line = feature.GeometryParts[p];
@@ -53,6 +61,38 @@ internal static class TileLineClipper
                         float sy = (float)(a.Y + (t0 * dy));
                         float ex = (float)(a.X + (t1 * dx));
                         float ey = (float)(a.Y + (t1 * dy));
+
+                        bool onRightEdge = sx == extent && ex == extent && rightNeighborLayer is not null;
+                        bool onBottomEdge = sy == extent && ey == extent && bottomNeighborLayer is not null;
+                        if (onRightEdge || onBottomEdge)
+                        {
+                            // 右端・下端ちょうどに沿う線分は、隣タイルの 0 側に重複する区間だけを除いて描く
+                            if (builder is not null)
+                            {
+                                FlushRun(canvas, builder, paint, dashOn, dashOff, period, runStartDistance, runIntersectsVisible);
+                                builder.Dispose();
+                                builder = null;
+                                runIntersectsVisible = false;
+                            }
+
+                            List<(double Start, double End)> covered;
+                            if (onRightEdge)
+                            {
+                                rightCovered ??= CollectZeroEdgeIntervals(rightNeighborLayer!, verticalZeroEdge: true, neighborInclude);
+                                covered = rightCovered;
+                            }
+                            else
+                            {
+                                bottomCovered ??= CollectZeroEdgeIntervals(bottomNeighborLayer!, verticalZeroEdge: false, neighborInclude);
+                                covered = bottomCovered;
+                            }
+
+                            DrawEdgeSegmentExcludingCovered(
+                                canvas, paint, dashOn, dashOff, period, extent, visibleArea,
+                                sx, sy, ex, ey, distance + (t0 * segLen), onRightEdge, covered);
+                            distance += segLen;
+                            continue;
+                        }
 
                         // t0 > 0 はタイル外から入った新区間なので、前の区間を確定してから開始する
                         if (builder is not null && t0 > 0)
@@ -113,6 +153,161 @@ internal static class TileLineClipper
         }
     }
 
+    private static void DrawEdgeSegmentExcludingCovered(
+        SKCanvas canvas,
+        SKPaint paint,
+        float dashOn,
+        float dashOff,
+        double period,
+        float extent,
+        SKRect visibleArea,
+        float sx,
+        float sy,
+        float ex,
+        float ey,
+        double segStartDistance,
+        bool onRightEdge,
+        List<(double Start, double End)> coveredNormalized)
+    {
+        double aCoord = (onRightEdge ? sy : sx) / extent;
+        double bCoord = (onRightEdge ? ey : ex) / extent;
+        double minCoord = Math.Min(aCoord, bCoord);
+        double maxCoord = Math.Max(aCoord, bCoord);
+        if (maxCoord <= minCoord)
+        {
+            return;
+        }
+
+        // [minCoord, maxCoord] から隣タイルに存在する区間群（coveredNormalized）を引いた残りだけを描く
+        double cursor = minCoord;
+        var remaining = new List<(double Start, double End)>();
+        for (int i = 0; i < coveredNormalized.Count; i++)
+        {
+            (double cs, double ce) = coveredNormalized[i];
+            if (ce <= cursor)
+            {
+                continue;
+            }
+
+            if (cs >= maxCoord)
+            {
+                break;
+            }
+
+            if (cs > cursor)
+            {
+                remaining.Add((cursor, cs));
+            }
+
+            cursor = Math.Max(cursor, ce);
+            if (cursor >= maxCoord)
+            {
+                break;
+            }
+        }
+
+        if (cursor < maxCoord)
+        {
+            remaining.Add((cursor, maxCoord));
+        }
+
+        bool reversed = bCoord < aCoord;
+        for (int i = 0; i < remaining.Count; i++)
+        {
+            (double rs, double re) = remaining[i];
+            double p0 = reversed ? re : rs;
+            double p1 = reversed ? rs : re;
+            float x0 = onRightEdge ? extent : (float)(p0 * extent);
+            float y0 = onRightEdge ? (float)(p0 * extent) : extent;
+            float x1 = onRightEdge ? extent : (float)(p1 * extent);
+            float y1 = onRightEdge ? (float)(p1 * extent) : extent;
+
+            bool intersects = Math.Max(x0, x1) >= visibleArea.Left && Math.Min(x0, x1) <= visibleArea.Right
+                && Math.Max(y0, y1) >= visibleArea.Top && Math.Min(y0, y1) <= visibleArea.Bottom;
+            if (!intersects)
+            {
+                continue;
+            }
+
+            double offset = Math.Abs(p0 - aCoord) * extent;
+            using var subBuilder = new SKPathBuilder();
+            subBuilder.MoveTo(x0, y0);
+            subBuilder.LineTo(x1, y1);
+            FlushRun(canvas, subBuilder, paint, dashOn, dashOff, period, segStartDistance + offset, runIntersectsVisible: true);
+        }
+    }
+
+    private static List<(double Start, double End)> CollectZeroEdgeIntervals(
+        VectorTileLayer neighborLayer,
+        bool verticalZeroEdge,
+        Func<VectorTileFeature, bool>? include)
+    {
+        float nExtent = neighborLayer.Extent;
+        var raw = new List<(double Start, double End)>();
+        for (int i = 0; i < neighborLayer.Features.Count; i++)
+        {
+            VectorTileFeature feature = neighborLayer.Features[i];
+            if (feature.GeometryType != VectorGeometryType.LineString || (include is not null && !include(feature)))
+            {
+                continue;
+            }
+
+            for (int p = 0; p < feature.GeometryParts.Count; p++)
+            {
+                IReadOnlyList<VectorPoint> line = feature.GeometryParts[p];
+                for (int k = 0; k < line.Count - 1; k++)
+                {
+                    VectorPoint a = line[k];
+                    VectorPoint b = line[k + 1];
+                    if (verticalZeroEdge)
+                    {
+                        if (a.X == 0f && b.X == 0f)
+                        {
+                            double lo = Math.Clamp(Math.Min(a.Y, b.Y) / nExtent, 0.0, 1.0);
+                            double hi = Math.Clamp(Math.Max(a.Y, b.Y) / nExtent, 0.0, 1.0);
+                            if (hi > lo)
+                            {
+                                raw.Add((lo, hi));
+                            }
+                        }
+                    }
+                    else if (a.Y == 0f && b.Y == 0f)
+                    {
+                        double lo = Math.Clamp(Math.Min(a.X, b.X) / nExtent, 0.0, 1.0);
+                        double hi = Math.Clamp(Math.Max(a.X, b.X) / nExtent, 0.0, 1.0);
+                        if (hi > lo)
+                        {
+                            raw.Add((lo, hi));
+                        }
+                    }
+                }
+            }
+        }
+
+        if (raw.Count <= 1)
+        {
+            return raw;
+        }
+
+        raw.Sort((x, y) => x.Start.CompareTo(y.Start));
+        var merged = new List<(double Start, double End)> { raw[0] };
+        for (int i = 1; i < raw.Count; i++)
+        {
+            (double ms, double me) = merged[^1];
+            (double cs, double ce) = raw[i];
+            if (cs <= me)
+            {
+                merged[^1] = (ms, Math.Max(me, ce));
+            }
+            else
+            {
+                merged.Add((cs, ce));
+            }
+        }
+
+        return merged;
+    }
+
     private static void FlushRun(
         SKCanvas canvas,
         SKPathBuilder builder,
@@ -144,17 +339,11 @@ internal static class TileLineClipper
 
     /// <summary>
     /// Liang-Barsky 法で線分を <c>[0, extent] × [0, extent]</c> へクリップする。
-    /// 右端（<c>x == extent</c>）または下端（<c>y == extent</c>）ちょうどに沿う線分は、隣タイルの <c>0</c> 側へ譲るため除外する。
     /// </summary>
     internal static bool ClipSegment(float ax, float ay, float bx, float by, float extent, out double t0, out double t1)
     {
         t0 = 0.0;
         t1 = 1.0;
-
-        if ((ax == extent && bx == extent) || (ay == extent && by == extent))
-        {
-            return false;
-        }
 
         double dx = bx - ax;
         double dy = by - ay;

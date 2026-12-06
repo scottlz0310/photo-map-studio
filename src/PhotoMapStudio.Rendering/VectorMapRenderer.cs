@@ -612,6 +612,28 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
     {
         if (style is IMultiPassLineStyle multiPass)
         {
+            var neighbors = new TileNeighbors[tiles.Count];
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                var item = tiles[i];
+                VectorTile? right = null;
+                VectorTile? bottom = null;
+                for (int j = 0; j < tiles.Count; j++)
+                {
+                    var candidate = tiles[j];
+                    if (candidate.tx == item.tx + 1 && candidate.ty == item.ty)
+                    {
+                        right = candidate.tile;
+                    }
+                    else if (candidate.tx == item.tx && candidate.ty == item.ty + 1)
+                    {
+                        bottom = candidate.tile;
+                    }
+                }
+
+                neighbors[i] = new TileNeighbors(right, bottom);
+            }
+
             for (int i = 0; i < tiles.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -619,7 +641,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 canvas.Save();
                 canvas.Translate(item.dx, item.dy);
                 canvas.Scale(item.scale, item.scale);
-                multiPass.RenderUnderlayAndRoadCasings(canvas, item.tile, item.scale, styleZoom, cancellationToken);
+                multiPass.RenderUnderlayAndRoadCasings(canvas, item.tile, item.scale, styleZoom, neighbors[i], cancellationToken);
                 canvas.Restore();
             }
 
@@ -641,7 +663,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 canvas.Save();
                 canvas.Translate(item.dx, item.dy);
                 canvas.Scale(item.scale, item.scale);
-                multiPass.RenderOverlayLines(canvas, item.tile, item.scale, styleZoom, cancellationToken);
+                multiPass.RenderOverlayLines(canvas, item.tile, item.scale, styleZoom, neighbors[i], cancellationToken);
                 canvas.Restore();
             }
 

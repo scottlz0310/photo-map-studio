@@ -4,5 +4,36 @@
     "github>scottlz0310/renovate-config//presets/default",
     "github>scottlz0310/renovate-config//presets/languages/csharp",
     "github>scottlz0310/renovate-config//presets/tools/lefthook"
+  ],
+  "customManagers": [
+    {
+      "description": "PhotoMapStudio.Tiles の既定 <Version>（PhotoMapStudio.Rendering の nupkg が宣言する Tiles 依存の下限）を nuget.org の公開版へ追従させる。対象パスが本リポジトリ固有のため、共有プリセットではなくここに置く（#152）",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^src/PhotoMapStudio\\.Tiles/PhotoMapStudio\\.Tiles\\.csproj$/"
+      ],
+      "matchStrings": [
+        "<Version>(?<currentValue>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)</Version>"
+      ],
+      "datasourceTemplate": "nuget",
+      "depNameTemplate": "PhotoMapStudio.Tiles",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "PhotoMapStudio.Tiles の既定 <Version> 更新 PR も通常の C# 依存更新と同じコミット種別・スコープにする（csharp プリセットは custom.regex を対象外にしているため）",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "PhotoMapStudio.Tiles"
+      ],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps-csharp"
+    }
   ]
 }

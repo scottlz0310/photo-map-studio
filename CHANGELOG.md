@@ -10,6 +10,10 @@
 
 - `PhotoMapStudio.Rendering` に、航空写真などの上へ重ねる道路だけのスタイル `OpenMapTilesRoadOverlayStyle` を追加した（PhotoGeoExplorer #297）。背景は透明で、道路の芯線（`OpenMapTilesStyle` と同じ色。暗い縁つき）・道路名（白フチ）・経路番号の盾だけを描き、面・地名・施設・鉄道・水路は描かない。林道（ズーム 13 以上）と小道（15 以上）は破線、トンネルの舗装路も破線にする。歩道・階段・通路・ホームと、トンネルの林道・小道は描かない。線は不透明にする（半透明だと、タイルが重ねて持つ部分が二重に合成されるため）。各タイルの線は自分の範囲だけに描き、隣り合うタイルがバッファに持つ同じ道路で、破線の隙間が埋まったり芯線に継ぎ目が出たりしないようにする。そのために `IVectorMapStyle` に**既定の実装を持つ**プロパティ `ClipsLinesToTile`（既定は `false`）を追加し、`true` のスタイルの線は、`VectorMapRenderer` が隣り合うタイルと共有する整数の画素の境界で切り抜く（連続ズームと小数の画素密度でも、隙間と重なりができない）。既存の 2 つのスタイルの出力は変わらない。
 
+### Changed
+
+- `renovate.json` にカスタムマネージャー（`custom.regex`）と `packageRules` を追加し、`src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` の既定 `<Version>`（`PhotoMapStudio.Rendering` の nupkg が宣言する Tiles 依存の下限）を nuget.org の公開版へ Renovate で自動追従させるようにした（#152）。共有プリセット `renovate-config` の例外とした理由、`minimumReleaseAge`（3 日）の扱い、および `<Version>` 更新時に `Prepare Release` の `package-check` が出す警告（再公開不要）を `docs/development/releasing-rendering.md`・`docs/development/releasing-tiles.md` に記録した。
+
 ### Fixed
 
 - `GsiVectorStyle` で、幹線道路が交差する細い道路の位置で途切れて見える不具合を直した（#157）。道路をタイル内の地物の順に描いていたため、後にある市区町村道の白い塗りが幹線を上書きしていた。地理院の公式スタイルと同じく `vt_drworder` の順に描き（属性が無ければ道路種別の順）、`vt_lvorder` の階層ごとに外枠と塗りを描くことで、橋などの上の階層は下の道路を外枠ごと覆う。交差点で分かれた区間の継ぎ目から下の道路が透けないように、塗りの端を丸くした。

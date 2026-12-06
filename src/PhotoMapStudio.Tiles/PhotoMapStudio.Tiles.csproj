@@ -7,8 +7,8 @@
     <RootNamespace>PhotoMapStudio.Tiles</RootNamespace>
     <!--
       このパッケージの既定の版（公開済みの最新）。`tiles-vX.Y.Z` の公開は `-p:Version` で上書きする。
-      PhotoMapStudio.Rendering を `dotnet pack` したとき、Rendering が宣言する Tiles への依存（>= この版）になるため、
-      Tiles を公開したら、この値を公開した版へ更新する（docs/development/releasing-rendering.md）。
+      PhotoMapStudio.Rendering を `dotnet pack` したとき、Rendering が宣言する Tiles への依存（>= この版）になる。
+      Tiles を公開すると、Renovate（renovate.json のカスタムマネージャー）がこの値を公開した版へ更新する PR を作るため、取り込む（急ぐ場合は Dependency Dashboard から即時作成、または手動更新。docs/development/releasing-rendering.md）。
     -->
     <Version>0.1.0</Version>
     <!-- 公開 API の XML ドキュメントをパッケージへ含め、未記載（CS1591）をビルドエラーにする -->

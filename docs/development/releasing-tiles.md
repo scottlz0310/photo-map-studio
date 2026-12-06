@@ -42,7 +42,7 @@
 4. Actions の `Publish Tiles Package` が起動する。`pack` ジョブは、タグを検証し、テストと依存の検査（描画・UI のパッケージへ推移的にも依存していないこと）をして、タグの版で nupkg を作る。
 5. `publish` ジョブが、環境 `nuget` の承認待ちになる。`pack` の結果（版・依存）を確認して承認する。
 6. nuget.org に `PhotoMapStudio.Tiles` の新しい版が現れることを確認する。push の後、nuget.org の**検証とインデックスに最大 1 時間**かかる。その間、パッケージのページには「This package has not been published yet」と出て、README も表示されず、API（`https://api.nuget.org/v3-flatcontainer/photomapstudio.tiles/index.json`）は 404 を返す。これは失敗ではない。API が 200 を返し、版が一覧に出たら、公開の完了とする。
-  公開した版を、`src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` の既定の `<Version>` へ反映する（`PhotoMapStudio.Rendering` が宣言する Tiles への依存の最小の版になる。[releasing-rendering.md](releasing-rendering.md#tiles-への依存の版)）。
+  公開した版は、`src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` の既定の `<Version>` へ反映します（`PhotoMapStudio.Rendering` が宣言する Tiles への依存の最小の版になる。[releasing-rendering.md](releasing-rendering.md#tiles-への依存の版)）。通常は Renovate（`renovate.json` のカスタムマネージャー）が公開から 3 日後に自動作成する PR を取り込みます。Rendering 側ですぐ反映したい場合は Dependency Dashboard から PR を即時作成するか、手動で更新してください。
 
 同じ版は公開し直せません。公開が失敗したときの再実行は、同じ run の「Re-run failed jobs」で行います。版が既に公開されている場合は失敗します（`--skip-duplicate` は、公開済みの版の見落としを避けるため使っていません）。
 
@@ -58,7 +58,7 @@ pwsh -File .\scripts\Test-PackageUnpublishedChanges.ps1 -PackageId PhotoMapStudi
 | --- | --- | --- |
 | 変更なし | 最新の公開版から差分がない | 公開は不要 |
 | 依存の更新だけ | `.csproj` の `PackageReference` の行だけが変わった | コードと公開 API は変わらないが、パッケージが宣言する依存の版は変わる。利用側の依存解決に影響させたいときだけ公開する |
-| 変更あり | コードまたはプロジェクト設定が変わった | 公開を検討する（利用側に届けるには公開が要る） |
+| 変更あり | コードまたはプロジェクト設定が変わった | 公開を検討する（利用側に届けるには公開が要る）。ただし、`PhotoMapStudio.Tiles.csproj` の既定 `<Version>` を直近の公開版へ揃えただけの変更（Renovate の追従 PR 等）は中身が変わらないため再公開不要 |
 
 アプリ（`vX.Y.Z`）の版とパッケージの版は連動させません。アプリ側は `ProjectReference` で常に最新のコードを使うため、パッケージの公開が遅れてもアプリには影響しません。影響するのは、パッケージを参照する他のアプリ（PhotoGeoExplorer など）だけです。
 

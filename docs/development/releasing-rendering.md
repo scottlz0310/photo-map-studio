@@ -17,7 +17,11 @@
 Rendering の nupkg は、`PhotoMapStudio.Tiles` への依存を `>= <Tiles の csproj の既定の Version>`（現在は `0.1.0`）で宣言します。
 
 - Rendering の版は、`-p:Version` ではなく **`-p:RenderingPackageVersion`** で渡します（ワークフローがタグから渡します）。`-p:Version` は、グローバルプロパティとして参照先の Tiles にも流れ、nupkg が宣言する Tiles への依存が、存在しない版になってしまうためです。
-- **Tiles を公開したら**、`src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` の既定の `<Version>` を、公開した版へ更新してください（Rendering が、公開済みの Tiles の新しい版を前提にする場合）。更新しなくても、Rendering の依存は古い最小の版のままで、Tiles の新しい版でも動きます。ただし、Rendering が Tiles の新しい API を使うようになったときは、更新しないと、最小の版では動かないパッケージになります。
+- **Tiles を公開したら**、`src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` の既定の `<Version>` を公開した版へ更新します。この更新は `renovate.json` のカスタムマネージャー（`customManagers`）が nuget.org の公開版を検出して PR を自動作成するため、その PR を取り込む運用とします（#152）。
+  - **待機期間（`minimumReleaseAge: 3 days`）**: 共有プリセットの規定により、Tiles を公開してから 3 日間は Dependency Dashboard の「Pending Status Checks」で待機し、3 日経過後に PR が作成されます。Rendering が新しい Tiles の API を前提としており 3 日待たずに公開したい場合は、Dependency Dashboard のチェックボックスから PR を即時作成するか、手動で `<Version>` を更新してください。
+  - **更新漏れ時の影響**: 更新しなくても、Rendering の依存は古い最小の版のままで、Tiles の新しい版でも動きます。ただし、Rendering が Tiles の新しい API を使うようになったときは、更新しないと最小の版では動かないパッケージになります。
+  - **`Prepare Release`（`package-check`）の警告について**: `<Version>` の更新 PR を取り込むと、`scripts/Test-PackageUnpublishedChanges.ps1` は最新タグ `tiles-vX.Y.Z` との差分を検出し、「`PhotoMapStudio.Tiles` に未公開の変更があります」の警告を出します。`<Version>` の変更だけでパッケージの中身（コード・API・依存）は変わらないため、この警告を理由に Tiles を再公開する必要はありません（警告のみでリリース準備は止まりません）。
+  - **設定を本リポジトリの `renovate.json` に置いた理由（共有プリセット例外）**: 共有プリセット `github>scottlz0310/renovate-config` は「各リポジトリの `renovate.json` は最小限にし、例外は小さく正当化して文書化する」方針です。今回の対象は `src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` という本リポジトリ固有のパスであり、他の利用側リポジトリ（PhotoGeoExplorer 等）は標準の nuget マネージャー（`PackageReference`）で追跡できるため共有する利点がありません。また、`csharp` プリセットは `matchManagers: ["!custom.regex"]` でカスタムマネージャーをグループ化対象外にしているため、`chore(deps-csharp)` のコミット形式を他の C# 依存更新と揃える `packageRules` もあわせて本リポジトリに置いています。
 - `pack` ジョブは、nupkg が宣言する Tiles への依存の版が **nuget.org に公開済みであること**を検査します（`scripts/Test-RenderingPackage.ps1 -CheckNuGet`）。公開されていなければ、公開の前に失敗します。
 
 ## 事前設定（初回だけ）

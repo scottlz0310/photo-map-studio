@@ -150,18 +150,17 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tile);
 
-        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipToTile: null, cancellationToken);
+        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipDashedToTile: false, cancellationToken);
         this.RenderRoadFillsCore(canvas, tile, tileScale, zoom, cancellationToken);
-        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipToTile: null, cancellationToken);
+        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipDashedToTile: false, cancellationToken);
     }
 
-    void IMultiPassLineStyle.RenderUnderlayAndRoadCasings(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, Action clipToTile, CancellationToken cancellationToken)
+    void IMultiPassLineStyle.RenderUnderlayAndRoadCasings(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tile);
-        ArgumentNullException.ThrowIfNull(clipToTile);
 
-        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipToTile, cancellationToken);
+        this.RenderUnderlayAndRoadCasingsCore(canvas, tile, tileScale, zoom, clipDashedToTile: true, cancellationToken);
     }
 
     void IMultiPassLineStyle.RenderRoadFills(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
@@ -172,16 +171,15 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         this.RenderRoadFillsCore(canvas, tile, tileScale, zoom, cancellationToken);
     }
 
-    void IMultiPassLineStyle.RenderOverlayLines(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, Action clipToTile, CancellationToken cancellationToken)
+    void IMultiPassLineStyle.RenderOverlayLines(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tile);
-        ArgumentNullException.ThrowIfNull(clipToTile);
 
-        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipToTile, cancellationToken);
+        this.RenderOverlayLinesCore(canvas, tile, tileScale, zoom, clipDashedToTile: true, cancellationToken);
     }
 
-    private void RenderUnderlayAndRoadCasingsCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, Action? clipToTile, CancellationToken cancellationToken)
+    private void RenderUnderlayAndRoadCasingsCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, bool clipDashedToTile, CancellationToken cancellationToken)
     {
         // 描画先の範囲（タイル座標）と交わらない地物は描かない（出力は変わらない）。縁の半透明画素の分として 2px を足す
         var view = this.CreateView(canvas, tileScale, cancellationToken);
@@ -193,43 +191,42 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         RenderWaterways(canvas, tile.GetLayer("waterway"), this.railwayPaint, this.waterPaint.Color, tileScale, zoom, view);
 
         VectorTileLayer? boundaries = tile.GetLayer("boundary");
-        VectorTileLayer? roadLayer = tile.GetLayer("transportation");
-        if (boundaries is not null || roadLayer is not null)
+        if (boundaries is not null)
         {
-            // 行政界と林道は破線のため、隣接タイルのバッファ重複で隙間が埋まらないようタイル範囲で切り抜く
-            this.WithOptionalTileClip(canvas, tileScale, clipToTile, clippedView =>
+            using SKPaint boundary = this.railwayPaint.Clone();
+            boundary.Color = new SKColor(0xB0, 0x8F, 0xB5);
+            boundary.StrokeWidth = 1.8f / tileScale;
+            float dashOn = 7f / tileScale;
+            float dashOff = 4f / tileScale;
+            using SKPathEffect boundaryDash = SKPathEffect.CreateDash([dashOn, dashOff], 0);
+            boundary.PathEffect = boundaryDash;
+            LayerBounds bounds = LayerBounds.For(boundaries);
+            float margin = view.StrokeMargin(boundary.StrokeWidth);
+            var area = new SKRect(view.Clip.Left - margin, view.Clip.Top - margin, view.Clip.Right + margin, view.Clip.Bottom + margin);
+            for (int i = 0; i < boundaries.Features.Count; i++)
             {
-                if (boundaries is not null)
+                view.ThrowIfCancellationRequested();
+                VectorTileFeature feature = boundaries.Features[i];
+                if (feature.GeometryType == VectorGeometryType.LineString && feature.GetInt64("admin_level") is <= 4
+                    && view.IsVisible(bounds, i, margin))
                 {
-                    using SKPaint boundary = this.railwayPaint.Clone();
-                    boundary.Color = new SKColor(0xB0, 0x8F, 0xB5);
-                    boundary.StrokeWidth = 1.8f / tileScale;
-                    using SKPathEffect boundaryDash = SKPathEffect.CreateDash([7f / tileScale, 4f / tileScale], 0);
-                    boundary.PathEffect = boundaryDash;
-                    LayerBounds bounds = LayerBounds.For(boundaries);
-                    float margin = clippedView.StrokeMargin(boundary.StrokeWidth);
-                    for (int i = 0; i < boundaries.Features.Count; i++)
+                    if (clipDashedToTile)
                     {
-                        clippedView.ThrowIfCancellationRequested();
-                        VectorTileFeature feature = boundaries.Features[i];
-                        if (feature.GeometryType == VectorGeometryType.LineString && feature.GetInt64("admin_level") is <= 4
-                            && clippedView.IsVisible(bounds, i, margin))
-                        {
-                            DrawFeatureLines(canvas, feature, boundary);
-                        }
+                        TileLineClipper.DrawClippedDashedFeature(canvas, feature, boundary, dashOn, dashOff, boundaries.Extent, area);
+                    }
+                    else
+                    {
+                        DrawFeatureLines(canvas, feature, boundary);
                     }
                 }
-
-                if (roadLayer is not null)
-                {
-                    // 林道は舗装路の下に描く（交差部で舗装路の中塗りが残る）
-                    RenderTracks(canvas, roadLayer, railway, tileScale, zoom, clippedView);
-                }
-            }, cancellationToken);
+            }
         }
 
+        VectorTileLayer? roadLayer = tile.GetLayer("transportation");
         if (roadLayer is not null)
         {
+            // 林道は舗装路の下に描く（交差部で舗装路の中塗りが残る）
+            RenderTracks(canvas, roadLayer, railway, tileScale, zoom, view, clipDashedToTile);
             RenderRoads(canvas, roadLayer, tileScale, zoom, view, drawCasing: true, drawFill: false);
         }
     }
@@ -246,7 +243,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         RenderRoads(canvas, roadLayer, tileScale, zoom, view, drawCasing: false, drawFill: true);
     }
 
-    private void RenderOverlayLinesCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, Action? clipToTile, CancellationToken cancellationToken)
+    private void RenderOverlayLinesCore(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, bool clipDashedToTile, CancellationToken cancellationToken)
     {
         var view = this.CreateView(canvas, tileScale, cancellationToken);
 
@@ -256,43 +253,47 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         VectorTileLayer? roadLayer = tile.GetLayer("transportation");
         if (roadLayer is not null)
         {
-            // 小道（半透明破線）とロープウェイ（点線）は隣接タイルのバッファ重複を防ぐためタイル範囲で切り抜く
-            this.WithOptionalTileClip(canvas, tileScale, clipToTile, clippedView =>
+            using SKPaint path = railway.Clone();
+            path.Color = new SKColor(0xB9, 0x9C, 0x80, 160);
+            path.StrokeWidth = 1.2f * Math.Max(1f, ZoomScale(zoom) * 0.45f) / tileScale;
+            float pathDashOn = 4f / tileScale;
+            float pathDashOff = 3f / tileScale;
+            using SKPathEffect pathDash = SKPathEffect.CreateDash([pathDashOn, pathDashOff], 0);
+            path.PathEffect = pathDash;
+            using SKPaint cyclePath = path.Clone();
+            cyclePath.Color = CyclePathColor;
+            using SKPaint footPath = path.Clone();
+            footPath.Color = FootPathColor;
+            RenderDashedPaths(canvas, roadLayer, path, pathDashOn, pathDashOff, view, feature => IsPath(feature.GetString("class")), feature => GetPathKind(feature) switch
             {
-                using SKPaint path = railway.Clone();
-                path.Color = new SKColor(0xB9, 0x9C, 0x80, 160);
-                path.StrokeWidth = 1.2f * Math.Max(1f, ZoomScale(zoom) * 0.45f) / tileScale;
-                float pathDashOn = 4f / tileScale;
-                float pathDashOff = 3f / tileScale;
-                using SKPathEffect pathDash = SKPathEffect.CreateDash([pathDashOn, pathDashOff], 0);
-                path.PathEffect = pathDash;
-                using SKPaint cyclePath = path.Clone();
-                cyclePath.Color = CyclePathColor;
-                using SKPaint footPath = path.Clone();
-                footPath.Color = FootPathColor;
-                RenderDashedPaths(canvas, roadLayer, path, pathDashOn, pathDashOff, clippedView, feature => IsPath(feature.GetString("class")), feature => GetPathKind(feature) switch
-                {
-                    PathKind.Cycle => cyclePath,
-                    PathKind.Foot => footPath,
-                    _ => path,
-                });
-                if (zoom >= AerialwayMinZoom)
-                {
-                    RenderAerialways(canvas, roadLayer, tileScale, clippedView);
-                }
-            }, cancellationToken);
+                PathKind.Cycle => cyclePath,
+                PathKind.Foot => footPath,
+                _ => path,
+            }, clipDashedToTile);
+            if (zoom >= AerialwayMinZoom)
+            {
+                RenderAerialways(canvas, roadLayer, tileScale, view, clipDashedToTile);
+            }
 
-            // 鉄道の実線本体はクリップせず、白い破線の枕木だけタイル範囲で切り抜く
+            // 鉄道の実線本体はそのまま描き、白い破線の枕木だけタイル範囲へジオメトリクリップする
             RenderTransportationRailways(canvas, roadLayer, railway, view);
-            this.WithOptionalTileClip(canvas, tileScale, clipToTile, clippedView =>
+            using SKPaint ties = railway.Clone();
+            ties.Color = SKColors.White;
+            ties.StrokeWidth = 1.2f / tileScale;
+            float railDashOn = 6f / tileScale;
+            float railDashOff = 6f / tileScale;
+            using SKPathEffect railDash = SKPathEffect.CreateDash([railDashOn, railDashOff], 0);
+            ties.PathEffect = railDash;
+            if (clipDashedToTile)
             {
-                using SKPaint ties = railway.Clone();
-                ties.Color = SKColors.White;
-                ties.StrokeWidth = 1.2f / tileScale;
-                using SKPathEffect railDash = SKPathEffect.CreateDash([6f / tileScale, 6f / tileScale], 0);
-                ties.PathEffect = railDash;
-                RenderTransportationRailways(canvas, roadLayer, ties, clippedView);
-            }, cancellationToken);
+                RenderDashedPaths(canvas, roadLayer, ties, railDashOn, railDashOff, view,
+                    feature => (feature.GetString("class") ?? string.Empty) is "rail" or "transit" or "subway" or "tram",
+                    clipToTileBounds: true);
+            }
+            else
+            {
+                RenderTransportationRailways(canvas, roadLayer, ties, view);
+            }
         }
 
         // フォールバック: 別途 railway レイヤーが存在する場合も描画
@@ -300,26 +301,6 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         if (fallbackRailwayLayer is not null)
         {
             RenderLayerLines(canvas, fallbackRailwayLayer, railway, view);
-        }
-    }
-
-    private void WithOptionalTileClip(SKCanvas canvas, float tileScale, Action? clipToTile, Action<TileView> draw, CancellationToken cancellationToken)
-    {
-        if (clipToTile is null)
-        {
-            draw(this.CreateView(canvas, tileScale, cancellationToken));
-            return;
-        }
-
-        canvas.Save();
-        try
-        {
-            clipToTile();
-            draw(this.CreateView(canvas, tileScale, cancellationToken));
-        }
-        finally
-        {
-            canvas.Restore();
         }
     }
 
@@ -619,7 +600,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
     /// 元のパスの始点からの距離で破線の位相を合わせて描く（見た目は同じ）。
     /// Skia は破線をパスの全長に対して生成するため、深いズームで長い小道の大半が画面外になると、画面外の区間の処理が支配的になる。
     /// </summary>
-    internal static void RenderDashedPaths(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, float dashOn, float dashOff, in TileView view, Func<VectorTileFeature, bool> include, Func<VectorTileFeature, SKPaint>? paintFor = null)
+    internal static void RenderDashedPaths(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, float dashOn, float dashOff, in TileView view, Func<VectorTileFeature, bool> include, Func<VectorTileFeature, SKPaint>? paintFor = null, bool clipToTileBounds = false)
     {
         LayerBounds bounds = LayerBounds.For(layer);
         float margin = view.StrokeMargin(paint.StrokeWidth);
@@ -635,6 +616,12 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
             SKRect extent = bounds.Of(i);
             SKPaint featurePaint = paintFor?.Invoke(feature) ?? paint;
+            if (clipToTileBounds)
+            {
+                TileLineClipper.DrawClippedDashedFeature(canvas, feature, featurePaint, dashOn, dashOff, layer.Extent, area);
+                continue;
+            }
+
             if (extent.Left >= area.Left && extent.Right <= area.Right && extent.Top >= area.Top && extent.Bottom <= area.Bottom)
             {
                 DrawFeatureLines(canvas, feature, featurePaint);
@@ -646,7 +633,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
     }
 
     /// <summary>林道を、小道より少し太く長い茶色の破線で描く。舗装路（casing つきの実線）とは区別できる。</summary>
-    private static void RenderTracks(SKCanvas canvas, VectorTileLayer layer, SKPaint basePaint, float tileScale, int zoom, in TileView view)
+    private static void RenderTracks(SKCanvas canvas, VectorTileLayer layer, SKPaint basePaint, float tileScale, int zoom, in TileView view, bool clipToTileBounds)
     {
         using SKPaint track = basePaint.Clone();
         track.Color = TrackColor;
@@ -655,7 +642,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         float dashOff = TrackDashOff / tileScale;
         using SKPathEffect dash = SKPathEffect.CreateDash([dashOn, dashOff], 0);
         track.PathEffect = dash;
-        RenderDashedPaths(canvas, layer, track, dashOn, dashOff, view, feature => IsTrack(feature.GetString("class")));
+        RenderDashedPaths(canvas, layer, track, dashOn, dashOff, view, feature => IsTrack(feature.GetString("class")), clipToTileBounds: clipToTileBounds);
     }
 
     private static void DrawClippedDashedLines(SKCanvas canvas, VectorTileFeature feature, SKPaint paint, float dashOn, float dashOff, SKRect area)
@@ -844,14 +831,17 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         };
 
     /// <summary>索道（<c>transportation</c> の <c>class=aerialway</c>）を、灰色の線と等間隔の点で描く。</summary>
-    private static void RenderAerialways(SKCanvas canvas, VectorTileLayer layer, float tileScale, in TileView view)
+    private static void RenderAerialways(SKCanvas canvas, VectorTileLayer layer, float tileScale, in TileView view, bool clipToTileBounds)
     {
         using var line = new SKPaint { Color = new SKColor(0x55, 0x55, 0x55), Style = SKPaintStyle.Stroke, StrokeWidth = 1.2f / tileScale, IsAntialias = true };
         using var ticks = new SKPaint { Color = new SKColor(0x33, 0x33, 0x33), Style = SKPaintStyle.Stroke, StrokeWidth = 3.6f / tileScale, StrokeCap = SKStrokeCap.Round, IsAntialias = true };
-        using SKPathEffect tickDash = SKPathEffect.CreateDash([0.01f / tileScale, 8f / tileScale], 0);
+        float tickOn = 0.01f / tileScale;
+        float tickOff = 8f / tileScale;
+        using SKPathEffect tickDash = SKPathEffect.CreateDash([tickOn, tickOff], 0);
         ticks.PathEffect = tickDash;
         LayerBounds bounds = LayerBounds.For(layer);
         float margin = view.StrokeMargin(ticks.StrokeWidth);
+        var area = new SKRect(view.Clip.Left - margin, view.Clip.Top - margin, view.Clip.Right + margin, view.Clip.Bottom + margin);
         for (int i = 0; i < layer.Features.Count; i++)
         {
             view.ThrowIfCancellationRequested();
@@ -862,7 +852,14 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             }
 
             DrawFeatureLines(canvas, feature, line);
-            DrawFeatureLines(canvas, feature, ticks);
+            if (clipToTileBounds)
+            {
+                TileLineClipper.DrawClippedDashedFeature(canvas, feature, ticks, tickOn, tickOff, layer.Extent, area);
+            }
+            else
+            {
+                DrawFeatureLines(canvas, feature, ticks);
+            }
         }
     }
 

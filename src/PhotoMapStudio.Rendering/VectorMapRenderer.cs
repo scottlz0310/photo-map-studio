@@ -619,7 +619,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 canvas.Save();
                 canvas.Translate(item.dx, item.dy);
                 canvas.Scale(item.scale, item.scale);
-                multiPass.RenderUnderlayAndRoadCasings(canvas, item.tile, item.scale, styleZoom, () => ClipToTile(canvas, item.bounds, bandTop), cancellationToken);
+                multiPass.RenderUnderlayAndRoadCasings(canvas, item.tile, item.scale, styleZoom, cancellationToken);
                 canvas.Restore();
             }
 
@@ -641,7 +641,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 canvas.Save();
                 canvas.Translate(item.dx, item.dy);
                 canvas.Scale(item.scale, item.scale);
-                multiPass.RenderOverlayLines(canvas, item.tile, item.scale, styleZoom, () => ClipToTile(canvas, item.bounds, bandTop), cancellationToken);
+                multiPass.RenderOverlayLines(canvas, item.tile, item.scale, styleZoom, cancellationToken);
                 canvas.Restore();
             }
 

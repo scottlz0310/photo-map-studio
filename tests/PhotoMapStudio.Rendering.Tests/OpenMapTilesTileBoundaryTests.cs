@@ -57,6 +57,74 @@ public sealed class OpenMapTilesTileBoundaryTests
     }
 
     [Theory]
+    [InlineData("path", 1, false)]
+    [InlineData("path", 4, true)]
+    [InlineData("track", 1, false)]
+    [InlineData("track", 4, true)]
+    public async Task 片方のタイルにだけある境界沿いの破線でも線幅が欠けない(string roadClass, int bandCount, bool parallelLabels)
+    {
+        // 取得 z14・表示 z15（scaleRatio = 2、1 タイル = 512px）、奇数幅 129×64 px でタイル境界を中央に置く。
+        // 左タイルの右端から 1 MVT 単位内側（x = 4095）に縦の path / track を置き、右タイルには別の道路だけを入れる。
+        const int TileZoom = 14;
+        const int TileX = 100;
+        const int TileY = 100;
+        const int Width = 129;
+        const int Height = 64;
+        byte[] left = MvtTestTile.CreateTransportation((roadClass, [(4095, 0), (4095, 4096)]));
+        byte[] right = MvtTestTile.CreateTransportation(("minor", [(2048, 0), (2048, 4096)]));
+        double n = Math.Pow(2, TileZoom);
+        double longitude = ((TileX + 1.0) / n * 360.0) - 180.0;
+        double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * (TileY + 0.5) / n)))) * 180.0 / Math.PI;
+        var request = new VectorViewRequest(latitude, longitude, 15, Width, Height)
+        {
+            BandCount = bandCount,
+            ParallelLabels = parallelLabels,
+        };
+
+        using var style = new OpenMapTilesStyle();
+        var renderer = new VectorMapRenderer(
+            new MockVectorTileSource(TileZoom, (_, x, y) => x == TileX && y == TileY ? left : x == TileX + 1 && y == TileY ? right : null),
+            style);
+        using VectorViewResult result = await renderer.RenderViewAsync(request);
+        using SKBitmap bitmap = SKBitmap.FromImage(result.Image);
+
+        // 境界付近（中央 ±4px）で背景色と異なる画素を持つ列数と青チャンネル差の合計を調べる
+        int center = Width / 2;
+        int paintedColumns = 0;
+        int blueDiffSum = 0;
+        for (int x = center - 4; x <= center + 4; x++)
+        {
+            bool colPainted = false;
+            for (int y = 0; y < Height; y++)
+            {
+                SKColor pixel = bitmap.GetPixel(x, y);
+                if (pixel != BackgroundColor)
+                {
+                    colPainted = true;
+                    blueDiffSum += Math.Abs(pixel.Blue - BackgroundColor.Blue);
+                }
+            }
+
+            if (colPainted)
+            {
+                paintedColumns++;
+            }
+        }
+
+        // キャンバスをタイル境界でクリップすると path は 1 列（青差 ~504）、track は 1 列に欠ける。
+        // ジオメトリクリップなら線幅は保持され、path は 2 列以上（青差 > 2000）、track は 3 列以上になる。
+        if (roadClass == "path")
+        {
+            Assert.InRange(paintedColumns, 2, 4);
+            Assert.True(blueDiffSum > 2000, $"blueDiffSum={blueDiffSum}");
+        }
+        else
+        {
+            Assert.InRange(paintedColumns, 3, 5);
+        }
+    }
+
+    [Theory]
     [InlineData("track", 1, false)]
     [InlineData("track", 4, true)]
     [InlineData("path", 1, false)]

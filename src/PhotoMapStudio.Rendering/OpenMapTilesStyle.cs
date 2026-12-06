@@ -16,6 +16,12 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IDisposable
     /// <inheritdoc />
     public SKColor BackgroundColor => new(0xEB, 0xE8, 0xE1);
 
+    /// <summary>
+    /// 隣り合うタイルは境界の外側（バッファ）にも同じ道路・破線を持つ。重ねて描くと、林道・小道などの破線の隙間が埋まり、
+    /// 後のタイルの縁が先のタイルの芯線を上書きするため、各タイルの線はそのタイルの範囲にだけ描く。
+    /// </summary>
+    public bool ClipsLinesToTile => true;
+
     // 面（ポリゴン）用ペイント
     private readonly SKPaint waterPaint = new()
     {

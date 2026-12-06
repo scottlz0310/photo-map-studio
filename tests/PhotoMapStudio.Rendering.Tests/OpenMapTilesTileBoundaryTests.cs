@@ -13,12 +13,47 @@ public sealed class OpenMapTilesTileBoundaryTests
     private static readonly SKColor BackgroundColor = new(0xEB, 0xE8, 0xE1);
     private static readonly SKColor PrimaryFillColor = new(0xFF, 0xE2, 0x7A);
 
-    [Fact]
-    public void ClipsLinesToTileはtrueを返す()
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(4, true)]
+    public async Task 片方のタイルにだけある境界沿いの舗装路でも線幅が欠けない(int bandCount, bool parallelLabels)
     {
+        // 取得 z14・表示 z16（scaleRatio = 4、1 タイル = 1024px、4 MVT 単位 = 1px）。
+        // 左タイルの右端から 4 MVT 単位内側（画面で 1px 内側）に縦の primary を置き、右タイルには別の道路だけを入れる。
+        const int TileZoom = 14;
+        const int TileX = 100;
+        const int TileY = 100;
+        const int Width = 64;
+        const int Height = 64;
+        byte[] left = MvtTestTile.CreateTransportation(("primary", [(4092, 0), (4092, 4096)]));
+        byte[] right = MvtTestTile.CreateTransportation(("minor", [(2048, 0), (2048, 4096)]));
         using var style = new OpenMapTilesStyle();
+        var renderer = new VectorMapRenderer(
+            new MockVectorTileSource(TileZoom, (_, x, y) => x == TileX && y == TileY ? left : x == TileX + 1 && y == TileY ? right : null),
+            style);
+        double n = Math.Pow(2, TileZoom);
+        double longitude = ((TileX + 1.0) / n * 360.0) - 180.0;
+        double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * (TileY + 0.5) / n)))) * 180.0 / Math.PI;
+        var request = new VectorViewRequest(latitude, longitude, 16, Width, Height)
+        {
+            BandCount = bandCount,
+            ParallelLabels = parallelLabels,
+        };
 
-        Assert.True(style.ClipsLinesToTile);
+        using VectorViewResult result = await renderer.RenderViewAsync(request);
+        using SKBitmap bitmap = SKBitmap.FromImage(result.Image);
+
+        int boundaryX = Width / 2;
+        int y = Height / 2;
+        int paintedWidth = Enumerable.Range(0, Width).Count(x => bitmap.GetPixel(x, y) != BackgroundColor);
+        int rightSidePainted = Enumerable.Range(boundaryX, 4).Count(x => bitmap.GetPixel(x, y) != BackgroundColor);
+
+        // クリップありでは右側 4px が欠けて幅 6px になる。全幅（芯線＋縁 10px 相当）と境界右側 4px が保持されること
+        Assert.InRange(paintedWidth, 10, 14);
+        Assert.Equal(4, rightSidePainted);
+        Assert.Equal(PrimaryFillColor, bitmap.GetPixel(boundaryX - 1, y));
+        Assert.Equal(PrimaryFillColor, bitmap.GetPixel(boundaryX, y));
+        Assert.Equal(PrimaryFillColor, bitmap.GetPixel(boundaryX + 1, y));
     }
 
     [Theory]
@@ -74,7 +109,7 @@ public sealed class OpenMapTilesTileBoundaryTests
                     using SKBitmap bitmap = await RenderAcrossTileBoundaryAsync(
                         "primary", 1, false, zoom, ratio, length, 68, horizontalBoundary).ConfigureAwait(true);
                     int gaps = Enumerable.Range(0, length).Count(i =>
-                        (horizontalBoundary ? bitmap.GetPixel(34, i) : bitmap.GetPixel(i, 34)) != PrimaryFillColor);
+                        !IsPrimaryFill(horizontalBoundary ? bitmap.GetPixel(34, i) : bitmap.GetPixel(i, 34)));
                     if (gaps > 0)
                     {
                         failures.Add($"zoom={zoom:F2} ratio={ratio} length={length}: {gaps}px");
@@ -95,7 +130,7 @@ public sealed class OpenMapTilesTileBoundaryTests
         using SKBitmap track = await RenderAcrossTileBoundaryAsync("track", bandCount, parallelLabels, 16.35, 1.5, 257, 68).ConfigureAwait(true);
         using SKBitmap path = await RenderAcrossTileBoundaryAsync("path", bandCount, parallelLabels, 16.35, 1.5, 257, 68).ConfigureAwait(true);
 
-        Assert.All(Enumerable.Range(0, road.Width), x => Assert.Equal(PrimaryFillColor, road.GetPixel(x, 34)));
+        Assert.All(Enumerable.Range(0, road.Width), x => Assert.True(IsPrimaryFill(road.GetPixel(x, 34)), $"x={x}: {road.GetPixel(x, 34)}"));
         Assert.InRange(Enumerable.Range(0, track.Width).Count(x => track.GetPixel(x, 34) == BackgroundColor), track.Width / 5, track.Width / 2);
         Assert.InRange(Enumerable.Range(0, path.Width).Count(x => path.GetPixel(x, 34) == BackgroundColor), path.Width / 5, path.Width / 2);
     }
@@ -130,4 +165,11 @@ public sealed class OpenMapTilesTileBoundaryTests
         using VectorViewResult result = await renderer.RenderViewAsync(request).ConfigureAwait(false);
         return SKBitmap.FromImage(result.Image);
     }
+
+    // 同じ芯線色同士の丸い線端が重なる位置で、Skia の 8bit アンチエイリアス丸めにより各チャンネル ±1 ずれ得るため許容する
+    private static bool IsPrimaryFill(SKColor actual)
+        => actual.Alpha == PrimaryFillColor.Alpha
+            && Math.Abs(actual.Red - PrimaryFillColor.Red) <= 1
+            && Math.Abs(actual.Green - PrimaryFillColor.Green) <= 1
+            && Math.Abs(actual.Blue - PrimaryFillColor.Blue) <= 1;
 }

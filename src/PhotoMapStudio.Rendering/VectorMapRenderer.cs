@@ -299,23 +299,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         }
 
         // パス 2: 全タイルの線（道路・鉄道・ライン）
-        for (int i = 0; i < loadedTiles.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var item = loadedTiles[i];
-            canvas.Save();
-            if (activeStyle.ClipsLinesToTile)
-            {
-                ClipToTile(canvas, item.bounds, bandTop: 0);
-            }
-
-            canvas.Translate(item.dx, item.dy);
-            canvas.Scale(item.scale, item.scale);
-
-            activeStyle.RenderLines(canvas, item.tile, item.scale, styleZoom, cancellationToken);
-
-            canvas.Restore();
-        }
+        RenderTileLines(canvas, activeStyle, loadedTiles, styleZoom, bandTop: 0, cancellationToken);
 
         // パス 3a: 全タイルのシンボル（経路番号の盾など）。注記より優先して配置する
         for (int i = 0; i < loadedTiles.Count; i++)
@@ -603,20 +587,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 bandCanvas.Restore();
             }
 
-            foreach (var item in tiles)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                bandCanvas.Save();
-                if (style.ClipsLinesToTile)
-                {
-                    ClipToTile(bandCanvas, item.bounds, top);
-                }
-
-                bandCanvas.Translate(item.dx, item.dy);
-                bandCanvas.Scale(item.scale, item.scale);
-                style.RenderLines(bandCanvas, item.tile, item.scale, styleZoom, cancellationToken);
-                bandCanvas.Restore();
-            }
+            RenderTileLines(bandCanvas, style, tiles, styleZoom, top, cancellationToken);
         }
 
         try
@@ -628,6 +599,69 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             // 並列の描画の失敗は AggregateException に包まれる（複数の帯が同じ理由で同時に失敗し得る）。
             // 利用者には元の例外（スタイルの失敗など）として見せるため、最初の失敗を投げ直す
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception.Flatten().InnerExceptions[0]).Throw();
+        }
+    }
+
+    private static void RenderTileLines(
+        SKCanvas canvas,
+        IVectorMapStyle style,
+        IReadOnlyList<(int tx, int ty, VectorTile tile, float scale, float dx, float dy, SKRectI bounds)> tiles,
+        int styleZoom,
+        int bandTop,
+        CancellationToken cancellationToken)
+    {
+        if (style is IMultiPassLineStyle multiPass)
+        {
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = tiles[i];
+                canvas.Save();
+                canvas.Translate(item.dx, item.dy);
+                canvas.Scale(item.scale, item.scale);
+                multiPass.RenderUnderlayAndRoadCasings(canvas, item.tile, item.scale, styleZoom, () => ClipToTile(canvas, item.bounds, bandTop), cancellationToken);
+                canvas.Restore();
+            }
+
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = tiles[i];
+                canvas.Save();
+                canvas.Translate(item.dx, item.dy);
+                canvas.Scale(item.scale, item.scale);
+                multiPass.RenderRoadFills(canvas, item.tile, item.scale, styleZoom, cancellationToken);
+                canvas.Restore();
+            }
+
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = tiles[i];
+                canvas.Save();
+                canvas.Translate(item.dx, item.dy);
+                canvas.Scale(item.scale, item.scale);
+                multiPass.RenderOverlayLines(canvas, item.tile, item.scale, styleZoom, () => ClipToTile(canvas, item.bounds, bandTop), cancellationToken);
+                canvas.Restore();
+            }
+
+            return;
+        }
+
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = tiles[i];
+            canvas.Save();
+            if (style.ClipsLinesToTile)
+            {
+                ClipToTile(canvas, item.bounds, bandTop);
+            }
+
+            canvas.Translate(item.dx, item.dy);
+            canvas.Scale(item.scale, item.scale);
+            style.RenderLines(canvas, item.tile, item.scale, styleZoom, cancellationToken);
+            canvas.Restore();
         }
     }
 

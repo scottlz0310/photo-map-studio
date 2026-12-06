@@ -103,6 +103,14 @@ internal static class OpenMapTilesPoiSymbols
         _ => GetCategory(poiClass) == PoiCategory.Medical ? PoiMarker.Medical : PoiMarker.Dot,
     };
 
+    /// <summary>
+    /// <see cref="OpenMapTilesStyleProfile.ThinnedPoiMinZoom"/> で間引く分類か。交通・駐車場・医療・教育は、
+    /// 道や場所を探す手がかりになるため間引かない。
+    /// </summary>
+    internal static bool IsThinned(PoiCategory category)
+        => category is PoiCategory.Food or PoiCategory.Shop or PoiCategory.Lodging or PoiCategory.Culture
+            or PoiCategory.Recreation or PoiCategory.Other;
+
     /// <summary>記号を描く最小のズーム（<c>poi</c> レイヤー全体の最小ズームより高い場合だけ意味を持つ）。</summary>
     internal static int GetMinZoom(PoiMarker marker) => marker == PoiMarker.BusStop ? BusStopMinZoom : 0;
 

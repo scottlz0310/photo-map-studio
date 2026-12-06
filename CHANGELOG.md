@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
 ### Added
 
 - `PhotoMapStudio.Rendering` に、航空写真などの上へ重ねる道路だけのスタイル `OpenMapTilesRoadOverlayStyle` を追加した（PhotoGeoExplorer #297）。背景は透明で、道路の芯線（`OpenMapTilesStyle` と同じ色。暗い縁つき）・道路名（白フチ）・経路番号の盾だけを描き、面・地名・施設・鉄道・水路は描かない。林道（ズーム 13 以上）と小道（15 以上）は破線、トンネルの舗装路も破線にする。歩道・階段・通路・ホームと、トンネルの林道・小道は描かない。線は不透明にする（半透明だと、タイルが重ねて持つ部分が二重に合成されるため）。各タイルの線は自分の範囲だけに描き、隣り合うタイルがバッファに持つ同じ道路で、破線の隙間が埋まったり芯線に継ぎ目が出たりしないようにする。そのために `IVectorMapStyle` に**既定の実装を持つ**プロパティ `ClipsLinesToTile`（既定は `false`）を追加し、`true` のスタイルの線は、`VectorMapRenderer` が隣り合うタイルと共有する整数の画素の境界で切り抜く（連続ズームと小数の画素密度でも、隙間と重なりができない）。既存の 2 つのスタイルの出力は変わらない。
@@ -164,6 +166,7 @@
 - 下位フォルダの再帰探索、各写真フォルダ基準の相対出力、出力名の先頭・末尾文字の設定と永続化（[#34](https://github.com/scottlz0310/photo-map-studio/issues/34)）
 - 写真一覧の段階読み込み、列挙・GPS確認・一括生成の進捗、経過時間、処理結果とタイル取得／キャッシュ件数、キャンセル後の候補保持
 
-[Unreleased]: https://github.com/scottlz0310/photo-map-studio/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/scottlz0310/photo-map-studio/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/scottlz0310/photo-map-studio/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/scottlz0310/photo-map-studio/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/scottlz0310/photo-map-studio/compare/v0.3.2...v0.3.3

@@ -207,14 +207,14 @@ internal static class OpenMapTilesRoadSymbols
     internal static void RenderNames(
         SKCanvas canvas, VectorTile tile, SKMatrix tileToCanvasMatrix, int zoom,
         LabelCollisionGrid collisionGrid, SKRect viewport, SKFont font, SKPaint fillPaint, SKPaint haloPaint, bool minor, CancellationToken cancellationToken,
-        Func<VectorTileFeature, bool>? include = null)
+        Func<VectorTileFeature, bool>? include = null, int zoomShift = 0)
     {
         VectorTileLayer? layer = tile.GetLayer(LayerName);
         if (layer is null) { return; }
         foreach (VectorTileFeature feature in layer.Features
-            .Where(f => f.GeometryType == VectorGeometryType.LineString && IsInTier(GetNameRank(f.GetString("class"), zoom), minor)
+            .Where(f => f.GeometryType == VectorGeometryType.LineString && IsInTier(GetNameRank(f.GetString("class"), zoom, zoomShift), minor)
                 && (include is null || include(f)))
-            .OrderByDescending(f => GetNameRank(f.GetString("class"), zoom)))
+            .OrderByDescending(f => GetNameRank(f.GetString("class"), zoom, zoomShift)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string? name = feature.GetString("name:ja") ?? feature.GetString("name");
@@ -232,13 +232,19 @@ internal static class OpenMapTilesRoadSymbols
 
     private static bool IsInTier(int rank, bool minor) => rank >= 0 && (rank == MinorNameRank) == minor;
 
-    private static int GetNameRank(string? roadClass, int zoom) => roadClass switch
+    /// <param name="roadClass">道路の <c>class</c>。</param>
+    /// <param name="zoom">スタイルのズーム。</param>
+    /// <param name="zoomShift">
+    /// 幹線より細い道路（<c>secondary</c>・<c>tertiary</c>・<c>minor</c> 系）を、何ズーム低い所から出すか（0 は従来どおり）。
+    /// 幹線・小道・林道・ロープウェイには適用しない。
+    /// </param>
+    internal static int GetNameRank(string? roadClass, int zoom, int zoomShift = 0) => roadClass switch
     {
         "motorway" or "trunk" => zoom >= 12 ? 5 : -1,
         "primary" => zoom >= 12 ? 4 : -1,
-        "secondary" => zoom >= 13 ? 3 : -1,
-        "tertiary" => zoom >= 14 ? 2 : -1,
-        "minor" or "residential" or "unclassified" or "service" => zoom >= 15 ? 1 : -1,
+        "secondary" => zoom + zoomShift >= 13 ? 3 : -1,
+        "tertiary" => zoom + zoomShift >= 14 ? 2 : -1,
+        "minor" or "residential" or "unclassified" or "service" => zoom + zoomShift >= 15 ? 1 : -1,
         "aerialway" => zoom >= 14 ? 1 : -1,
         "track" => zoom >= TrackNameMinZoom ? MinorNameRank : -1,
         "path" or "pedestrian" or "footway" or "cycleway" or "steps" or "living_street" => zoom >= 17 ? MinorNameRank : -1,

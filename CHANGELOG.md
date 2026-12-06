@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `PhotoMapStudio.Rendering` に、`OpenMapTilesStyle` の注記の出し分け `OpenMapTilesStyleProfile` を追加した（PhotoGeoExplorer #352）。`OpenMapTilesStyle(OpenMapTilesStyleProfile)` で指定する。`Default`（既定。従来の見た目と同じ）と `RoadNamePriority`（道路名優先）がある。道路名優先は、幹線より細い道路（`secondary`・`tertiary`・`minor` 系）の名前を 1 ズーム低い所から出し、飲食・買い物・宿泊・文化・公園運動・その他の施設名をズーム 17 以降に絞る（交通・駐車場・医療・教育は変えない）。注記を置く順序、面・線の見た目、配色は変えない。`StyleId` はプロファイルごとに別（`openmaptiles-road-name-priority`）。
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

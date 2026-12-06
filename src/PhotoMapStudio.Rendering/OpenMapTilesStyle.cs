@@ -11,7 +11,7 @@ namespace PhotoMapStudio.Rendering;
 public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, IDisposable
 {
     /// <inheritdoc />
-    public string StyleId => "openmaptiles";
+    public string StyleId => this.profile.StyleId;
 
     /// <inheritdoc />
     public SKColor BackgroundColor => new(0xEB, 0xE8, 0xE1);
@@ -60,21 +60,39 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
     private readonly SKFont roadNameFont;
     private readonly SKFont shieldFont;
     private readonly bool cullToClip;
+    private readonly OpenMapTilesStyleProfile profile;
 
     /// <summary>
-    /// OpenMapTiles ベクタースタイルを初期化する。
+    /// OpenMapTiles ベクタースタイルを、従来の見た目（<see cref="OpenMapTilesStyleProfile.Default"/>）で初期化する。
     /// </summary>
     public OpenMapTilesStyle()
-        : this(cullToClip: true)
+        : this(OpenMapTilesStyleProfile.Default, cullToClip: true)
     {
     }
 
+    /// <summary>
+    /// OpenMapTiles ベクタースタイルを、注記の出し分け（プロファイル）を指定して初期化する。
+    /// </summary>
+    /// <param name="profile">道路名と施設名を出すズームの出し分け。</param>
+    public OpenMapTilesStyle(OpenMapTilesStyleProfile profile)
+        : this(profile, cullToClip: true)
+    {
+    }
+
+    internal OpenMapTilesStyle(bool cullToClip)
+        : this(OpenMapTilesStyleProfile.Default, cullToClip)
+    {
+    }
+
+    /// <param name="profile">道路名と施設名を出すズームの出し分け。</param>
     /// <param name="cullToClip">
     /// 描画先の範囲と交わらない地物を描かない（既定）。<see langword="false"/> は、全ての地物を全長で描く基準の経路で、
     /// 最適化が出力を変えないことをテストで比べるために使う。
     /// </param>
-    internal OpenMapTilesStyle(bool cullToClip)
+    internal OpenMapTilesStyle(OpenMapTilesStyleProfile profile, bool cullToClip)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        this.profile = profile;
         this.cullToClip = cullToClip;
         this.roadNameFont = new SKFont(this.placeTypeface, 11f);
         this.shieldFont = new SKFont(this.placeTypeface, 9f) { Embolden = true };
@@ -338,7 +356,8 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         ArgumentNullException.ThrowIfNull(tile);
         ArgumentNullException.ThrowIfNull(collisionGrid);
         OpenMapTilesRoadSymbols.RenderNames(canvas, tile, tileToCanvasMatrix, zoom, collisionGrid, viewport,
-            this.roadNameFont, this.roadNameFillPaint, this.roadNameHaloPaint, minor: false, cancellationToken);
+            this.roadNameFont, this.roadNameFillPaint, this.roadNameHaloPaint, minor: false, cancellationToken,
+            zoomShift: this.profile.RoadNameZoomShift);
     }
 
     /// <inheritdoc />
@@ -414,7 +433,8 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
         // 小道・林道の名前と番地は最も優先度が低く、全タイルの通常の注記を置いた後に、重ならない所だけに描く
         OpenMapTilesRoadSymbols.RenderNames(canvas, tile, tileToCanvasMatrix, zoom, collisionGrid, viewport,
-            this.roadNameFont, this.roadNameFillPaint, this.roadNameHaloPaint, minor: true, cancellationToken);
+            this.roadNameFont, this.roadNameFillPaint, this.roadNameHaloPaint, minor: true, cancellationToken,
+            zoomShift: this.profile.RoadNameZoomShift);
         OpenMapTilesHouseNumbers.Render(canvas, tile, tileToCanvasMatrix, zoom, collisionGrid, viewport, this.placeTypeface, cancellationToken);
     }
 
@@ -427,6 +447,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         PoiCategory category = OpenMapTilesPoiSymbols.GetCategory(poiClass);
         PoiMarker marker = OpenMapTilesPoiSymbols.GetMarker(poiClass);
         if (poi && zoom < OpenMapTilesPoiSymbols.GetMinZoom(marker)) { return; }
+        if (poi && this.profile.ThinnedPoiMinZoom is { } thinnedMinZoom && OpenMapTilesPoiSymbols.IsThinned(category) && zoom < thinnedMinZoom) { return; }
         bool nameless = string.IsNullOrWhiteSpace(name);
         if (nameless && !(poi && category == PoiCategory.Parking && zoom >= OpenMapTilesPoiSymbols.NamelessParkingMinZoom)) { return; }
         VectorPoint point = feature.GeometryParts[0][0];

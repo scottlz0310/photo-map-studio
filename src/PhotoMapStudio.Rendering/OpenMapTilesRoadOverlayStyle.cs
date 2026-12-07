@@ -55,17 +55,30 @@ public sealed class OpenMapTilesRoadOverlayStyle : IVectorMapStyle, IDisposable
         IsAntialias = true,
     };
 
+    private readonly OpenMapTilesLabelLanguage language;
+
     /// <summary>
-    /// 道路だけの重ね表示のスタイルを初期化する。
+    /// 道路だけの重ね表示のスタイルを、日本語の道路名で初期化する。
     /// </summary>
     public OpenMapTilesRoadOverlayStyle()
+        : this(OpenMapTilesLabelLanguage.Japanese)
     {
+    }
+
+    /// <summary>
+    /// 道路だけの重ね表示のスタイルを、道路名の言語を指定して初期化する。
+    /// </summary>
+    /// <param name="language">道路名に使う言語。</param>
+    public OpenMapTilesRoadOverlayStyle(OpenMapTilesLabelLanguage language)
+    {
+        ArgumentNullException.ThrowIfNull(language);
+        this.language = language;
         this.roadNameFont = new SKFont(this.typeface, 12f);
         this.shieldFont = new SKFont(this.typeface, 9f) { Embolden = true };
     }
 
     /// <inheritdoc />
-    public string StyleId => "openmaptiles-road-overlay";
+    public string StyleId => "openmaptiles-road-overlay" + this.language.StyleIdSuffix;
 
     /// <inheritdoc />
     public SKColor BackgroundColor => SKColors.Transparent;
@@ -280,7 +293,7 @@ public sealed class OpenMapTilesRoadOverlayStyle : IVectorMapStyle, IDisposable
 
         // 線を描かない索道・歩道などは、名前も出さない
         OpenMapTilesRoadSymbols.RenderNames(canvas, tile, tileToCanvasMatrix, zoom, collisionGrid, viewport,
-            this.roadNameFont, this.roadNameFillPaint, this.roadNameHaloPaint, minor, cancellationToken,
+            this.roadNameFont, this.roadNameFillPaint, this.roadNameHaloPaint, minor, this.language, cancellationToken,
             include: static feature => feature.GetString("class") != "aerialway" && !IsExcludedFootway(feature));
     }
 }

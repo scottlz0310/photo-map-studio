@@ -206,7 +206,7 @@ internal static class OpenMapTilesRoadSymbols
     /// </summary>
     internal static void RenderNames(
         SKCanvas canvas, VectorTile tile, SKMatrix tileToCanvasMatrix, int zoom,
-        LabelCollisionGrid collisionGrid, SKRect viewport, SKFont font, SKPaint fillPaint, SKPaint haloPaint, bool minor, CancellationToken cancellationToken,
+        LabelCollisionGrid collisionGrid, SKRect viewport, SKFont font, SKPaint fillPaint, SKPaint haloPaint, bool minor, OpenMapTilesLabelLanguage language, CancellationToken cancellationToken,
         Func<VectorTileFeature, bool>? include = null, int zoomShift = 0)
     {
         VectorTileLayer? layer = tile.GetLayer(LayerName);
@@ -217,7 +217,7 @@ internal static class OpenMapTilesRoadSymbols
             .OrderByDescending(f => GetNameRank(f.GetString("class"), zoom, zoomShift)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string? name = feature.GetString("name:ja") ?? feature.GetString("name");
+            string? name = language.GetName(feature);
             if (string.IsNullOrWhiteSpace(name)) { continue; }
             PathLabelRenderer.Render(canvas, feature, tileToCanvasMatrix, name, font,
                 fillPaint, haloPaint, collisionGrid, viewport, "road:" + name);

@@ -11,6 +11,10 @@
 - `PhotoMapStudio.Rendering` の `OpenMapTilesStyle` と `OpenMapTilesRoadOverlayStyle` で、注記の言語を `OpenMapTilesLabelLanguage`（`Japanese`・`English`）で指定できるようにした。これまでは日本語名（`name:ja`）を常に優先し、英語の利用者にも日本語の地名が出ていた。`English` は `name:en` → ローマ字表記の `name:latin` → 現地の名前の順で、`StyleId` の末尾に `-en` が付く。言語を指定しない場合の出力と `StyleId` は変わらない。
 - `PhotoMapStudio.Rendering` に、`OpenMapTilesStyle` の注記の出し分け `OpenMapTilesStyleProfile` を追加した（PhotoGeoExplorer #352）。`OpenMapTilesStyle(OpenMapTilesStyleProfile)` で指定する。`Default`（既定。従来の見た目と同じ）と `RoadNamePriority`（道路名優先）がある。道路名優先は、幹線より細い道路（`secondary`・`tertiary`・`minor` 系）の名前を 1 ズーム低い所から出し、飲食・買い物・宿泊・文化・公園運動・その他の施設名をズーム 17 以降に絞る（交通・駐車場・医療・教育は変えない）。注記を置く順序、面・線の見た目、配色は変えない。`StyleId` はプロファイルごとに別（`openmaptiles-road-name-priority`）。
 
+### Changed
+
+- アプリのコンパイル対象の Windows SDK を 22621 から 26100 に上げた（`CommunityToolkit.WinUI.Controls.Sizers` 8.3 が 26100 用の DLL しか持たないため）。動作する最小の OS（`10.0.19041.0`）は変わらない。
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

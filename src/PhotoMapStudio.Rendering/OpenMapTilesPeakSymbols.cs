@@ -76,6 +76,7 @@ internal static class OpenMapTilesPeakSymbols
         SKRect viewport,
         SKTypeface typeface,
         SKPaint haloPaint,
+        OpenMapTilesLabelLanguage language,
         CancellationToken cancellationToken)
     {
         VectorTileLayer? layer = tile.GetLayer(LayerName);
@@ -89,7 +90,7 @@ internal static class OpenMapTilesPeakSymbols
         foreach (VectorTileFeature feature in layer.Features.OrderBy(f => f.GetInt64("rank") ?? long.MaxValue))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string? name = feature.GetString("name:ja") ?? feature.GetString("name");
+            string? name = language.GetName(feature);
             if (feature.GeometryType != VectorGeometryType.Point
                 || feature.GeometryParts.Count == 0
                 || feature.GeometryParts[0].Count == 0

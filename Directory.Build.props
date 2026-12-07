@@ -6,5 +6,8 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- アプリとそのテストのコンパイル対象。CommunityToolkit.WinUI 8.3 以降は 26100 用の DLL しか持たず、
+         低い版では型が見つからなくなる。動作する最小の OS は各 csproj の TargetPlatformMinVersion が決める。 -->
+    <PhotoMapStudioWindowsTargetFramework>net10.0-windows10.0.26100.0</PhotoMapStudioWindowsTargetFramework>
   </PropertyGroup>
 </Project>

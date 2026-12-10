@@ -535,6 +535,10 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             if (labelTask is not null)
             {
                 await Task.WhenAny(labelTask).ConfigureAwait(false);
+
+                // その場合は上の await labelTask に届かないので、注記側の例外をここで観測する（呼び出し元へ伝えるのは帯の描画の例外）。
+                // 観測しないと、あとから TaskScheduler.UnobservedTaskException に出て、利用側がクラッシュとして扱うことがある
+                _ = labelTask.Exception;
             }
 
             labelBitmap?.Dispose();

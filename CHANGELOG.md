@@ -15,6 +15,10 @@
 
 - アプリのコンパイル対象の Windows SDK を 22621 から 26100 に上げた（`CommunityToolkit.WinUI.Controls.Sizers` 8.3 が 26100 用の DLL しか持たないため）。動作する最小の OS（`10.0.19041.0`）は変わらない。
 
+### Fixed
+
+- `PhotoMapStudio.Rendering` の `VectorMapRenderer` で、注記を並列に描く指定（`ParallelLabels`）のとき、描画のキャンセルや失敗のあとに、注記側の例外が `TaskScheduler.UnobservedTaskException` に出る不具合を直した。面・線の描画が先に例外で終わると、注記のタスクの例外を誰も観測していなかった。利用側がこのイベントをクラッシュとして扱うと、描画を取り消しただけでクラッシュの記録が残る（PhotoGeoExplorer #483）。呼び出し元へ伝わる例外は変わらない。
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

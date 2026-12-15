@@ -13,6 +13,7 @@
 
 ### Changed
 
+- .NET SDK の版を、ワークフローの直書き（`dotnet-version`、6 箇所）から `global.json` に移した。CI は `global-json-file` で同じ版を入れる。ローカルの `dotnet` も、`global.json` の版（11.0.101 以上の同じ機能バンド）を使う。
 - アプリのコンパイル対象の Windows SDK を 22621 から 26100 に上げた（`CommunityToolkit.WinUI.Controls.Sizers` 8.3 が 26100 用の DLL しか持たないため）。動作する最小の OS（`10.0.19041.0`）は変わらない。
 
 ### Fixed

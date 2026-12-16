@@ -480,3 +480,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# 環境変数（テンプレートだけ追跡する）
+.env.*
+!.env.example

@@ -152,6 +152,38 @@ public class VectorViewBearingTests
     }
 
     [Theory]
+    [InlineData(15.0, 1127.501, 1098.501, 256, 256, 1)]
+    [InlineData(15.0, 1127.501, 1098.501, 256, 256, 3)]
+    [InlineData(-15.0, 1127.499, 1098.499, 256, 256, 1)]
+    public async Task タイルの境界を丸めて切り抜いても画像の端の画素は欠けない(double bearing, double centerX, double centerY, int width, int height, int bands)
+    {
+        // 切り抜きの範囲は整数の画素に丸めるので、丸める前は画像の外にあるタイルが、端の画素を受け持つことがある
+        using SKBitmap image = await RenderClippedFillAsync(bearing, centerX, centerY, width, height, bands);
+
+        AssertFilled(image, $"bearing={bearing} center=({centerX}, {centerY})");
+    }
+
+    [Fact]
+    public async Task タイルの境界に対する中心の位置と方位によらず画像の端の画素は欠けない()
+    {
+        // 無理数の倍数の小数部で、条件を偏りなく散らす（毎回同じ条件になる）
+        for (int i = 1; i <= 400; i++)
+        {
+            double bearing = Fraction(i * Math.Sqrt(2)) * 360;
+            double centerX = 1024 + (Fraction(i * Math.Sqrt(3)) * 256);
+            double centerY = 1024 + (Fraction(i * Math.Sqrt(5)) * 256);
+            int width = 40 + (int)(Fraction(i * Math.Sqrt(7)) * 260);
+            int height = 40 + (int)(Fraction(i * Math.Sqrt(11)) * 260);
+
+            using SKBitmap image = await RenderClippedFillAsync(bearing, centerX, centerY, width, height, bands: 1);
+
+            AssertFilled(image, $"bearing={bearing} center=({centerX}, {centerY}) size={width}x{height}");
+        }
+
+        static double Fraction(double value) => value - Math.Floor(value);
+    }
+
+    [Theory]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]
@@ -172,6 +204,26 @@ public class VectorViewBearingTests
         };
         using VectorViewResult result = await renderer.RenderViewAsync(request).ConfigureAwait(false);
         return SKBitmap.FromImage(result.Image);
+    }
+
+    private static async Task<SKBitmap> RenderClippedFillAsync(double bearing, double centerX, double centerY, int width, int height, int bands)
+    {
+        const int LowZoom = 3;
+        const double WorldSize = 256 << LowZoom;
+        double longitude = (centerX / WorldSize * 360.0) - 180.0;
+        double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * centerY / WorldSize)))) * 180.0 / Math.PI;
+        var renderer = new VectorMapRenderer(new MockVectorTileSource(Zoom, (_, _, _) => MvtTestTile.CreateWater()), new ClippedFillStyle());
+
+        using VectorViewResult result = await renderer.RenderViewAsync(
+            new VectorViewRequest(latitude, longitude, LowZoom, width, height) { Bearing = bearing, BandCount = bands }).ConfigureAwait(false);
+        return SKBitmap.FromImage(result.Image);
+    }
+
+    private static void AssertFilled(SKBitmap image, string condition)
+    {
+        SKColor expected = image.GetPixel(image.Width / 2, image.Height / 2);
+        int different = image.Pixels.Count(pixel => pixel != expected);
+        Assert.True(expected.Alpha != 0 && different == 0, $"{condition}: {different} 画素が欠けるか重なっている");
     }
 
     /// <summary>タイル（<see cref="TileX"/>, <see cref="TileY"/>）の中央を中心にした要求。</summary>

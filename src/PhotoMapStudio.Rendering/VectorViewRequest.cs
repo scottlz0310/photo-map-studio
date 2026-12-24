@@ -41,6 +41,16 @@ public sealed record VectorViewRequest(double CenterLatitude, double CenterLongi
     /// </remarks>
     public double PixelRatio { get; init; } = 1.0;
 
+    /// <summary>
+    /// 画像の上にする方位（度。北が 0、東が 90、時計回り）。地図は画像の中心を軸に回る。既定は 0（北が上）。
+    /// 有限値だけを受け付け（それ以外は <see cref="ArgumentOutOfRangeException"/>）、360 度の範囲の外の値は同じ向きとして扱う。
+    /// </summary>
+    /// <remarks>
+    /// 地名・施設名・記号は画像に対してまっすぐ、道路名などの線の注記は線に沿って読める向きに描く。取得するタイルは、回転した画像の範囲と重なるものだけになる。
+    /// 0（360 の倍数を含む）のときは、指定しない場合と画素単位で同じ画像になる。
+    /// </remarks>
+    public double Bearing { get; init; }
+
     /// <summary>描画対象のタイル配信元。リゾルバーを持つレンダラーが、配信元に応じて取得元とスタイルを選ぶ。</summary>
     public TileSource? TileSource { get; init; }
 

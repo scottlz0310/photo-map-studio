@@ -83,12 +83,17 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 string.Create(CultureInfo.InvariantCulture, $"PixelRatio は {VectorViewRequest.MinPixelRatio} 以上 {VectorViewRequest.MaxPixelRatio} 以下で指定してください。"));
         }
 
+        if (!double.IsFinite(request.Bearing))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), request.Bearing, "Bearing は有限値で指定してください。");
+        }
+
         var context = new VectorMapRenderContext(request.AllowIncompleteMaps);
         using var bitmap = new SKBitmap(request.PixelWidth, request.PixelHeight, request.ColorType ?? SKImageInfo.PlatformColorType, SKAlphaType.Premul);
         using (var canvas = new SKCanvas(bitmap))
         {
             await this.RenderCoreAsync(
-                canvas, request.CenterLatitude, request.CenterLongitude, request.Zoom, request.PixelRatio, request.PixelWidth, request.PixelHeight,
+                canvas, request.CenterLatitude, request.CenterLongitude, request.Zoom, request.PixelRatio, new ViewRotation(request.Bearing), request.PixelWidth, request.PixelHeight,
                 request.Session, request.TileSource, context,
                 request.BandCount > 1 || request.ParallelLabels ? new ParallelDraw(bitmap, request.BandCount, request.ParallelLabels) : null,
                 cancellationToken).ConfigureAwait(false);
@@ -139,7 +144,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private async Task RenderCoreAsync(SKCanvas canvas, double latitude, double longitude, double zoom, double pixelRatio, int width, int height,
+    private async Task RenderCoreAsync(SKCanvas canvas, double latitude, double longitude, double zoom, double pixelRatio, ViewRotation rotation, int width, int height,
         TileFetchSession? session, TileSource? tileSource, VectorMapRenderContext renderContext,
         ParallelDraw? parallel, CancellationToken cancellationToken)
     {
@@ -175,10 +180,16 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         double bottom = top + height;
 
         // 3. 必要なタイルの座標範囲計算
-        double tileLeft = left / scaleRatio;
-        double tileTop = top / scaleRatio;
-        double tileRight = right / scaleRatio;
-        double tileBottom = bottom / scaleRatio;
+        // 回転した画像が覆う範囲は、画像より広い（回転しなければ画像と同じ）。
+        // 回転するときは、線の切り抜きの丸め（最大 0.5 画素）で画像に入るタイルも候補に入れ、必要なものだけを IsNeeded で選ぶ
+        (double coverageWidth, double coverageHeight) = rotation.GetCoverage(width, height);
+        double rounding = rotation.IsIdentity ? 0.0 : 0.5;
+        double marginX = ((coverageWidth - width) / 2.0) + rounding;
+        double marginY = ((coverageHeight - height) / 2.0) + rounding;
+        double tileLeft = (left - marginX) / scaleRatio;
+        double tileTop = (top - marginY) / scaleRatio;
+        double tileRight = (right + marginX) / scaleRatio;
+        double tileBottom = (bottom + marginY) / scaleRatio;
 
         int minTx = (int)Math.Floor(tileLeft / MercatorProjection.TileSize);
         int minTy = (int)Math.Floor(tileTop / MercatorProjection.TileSize);
@@ -188,6 +199,29 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         // 4. タイルの非同期取得とデコード
         var loadedTiles = new List<(int tx, int ty, VectorTile tile, float scale, float dx, float dy, SKRectI bounds)>();
 
+        // タイルの境界の位置（北が上の画像の物理ピクセル）
+        double EdgePosition(int index, double origin) => (index * MercatorProjection.TileSize * scaleRatio) - origin;
+
+        // 整数の画素に丸めたタイルの範囲。隣のタイルと同じ式で境界を求めるので、間に隙間も重なりもできない
+        SKRectI TileBounds(int tx, int ty)
+        {
+            static int Edge(double position) => (int)Math.Round(position);
+            return new SKRectI(Edge(EdgePosition(tx, left)), Edge(EdgePosition(ty, top)), Edge(EdgePosition(tx + 1, left)), Edge(EdgePosition(ty + 1, top)));
+        }
+
+        // 回転した画像に入るタイルか。線をタイルの範囲で切り抜くスタイルでは、丸めた範囲だけが画像に入るタイルも、端の画素を受け持つ
+        bool IsNeeded(int tx, int ty)
+        {
+            if (rotation.IsIdentity
+                || rotation.Intersects(EdgePosition(tx, left), EdgePosition(ty, top), EdgePosition(tx + 1, left), EdgePosition(ty + 1, top), width, height))
+            {
+                return true;
+            }
+
+            SKRectI bounds = TileBounds(tx, ty);
+            return activeStyle.ClipsLinesToTile && rotation.Intersects(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, width, height);
+        }
+
         // タイルを、表示範囲の画素へ置く拡大率と位置を決める。物理ピクセルの値を画素密度で割り、論理ピクセル（キャンバスの拡大の前の座標）にする
         (int Tx, int Ty, VectorTile Tile, float Scale, float Dx, float Dy, SKRectI Bounds) Place(VectorTile placed, int tx, int ty)
         {
@@ -195,10 +229,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             float scale = (float)((MercatorProjection.TileSize * scaleRatio) / extent / pixelRatio);
             float dx = (float)(((tx * MercatorProjection.TileSize * scaleRatio) - left) / pixelRatio);
             float dy = (float)(((ty * MercatorProjection.TileSize * scaleRatio) - top) / pixelRatio);
-            // タイルの範囲（物理ピクセル）。隣のタイルと同じ式で境界を求めるので、間に隙間も重なりもできない
-            int Edge(int index, double origin) => (int)Math.Round((index * MercatorProjection.TileSize * scaleRatio) - origin);
-            var bounds = new SKRectI(Edge(tx, left), Edge(ty, top), Edge(tx + 1, left), Edge(ty + 1, top));
-            return (tx, ty, placed, scale, dx, dy, bounds);
+            return (tx, ty, placed, scale, dx, dy, TileBounds(tx, ty));
         }
 
         int attemptedTiles = 0;
@@ -216,6 +247,11 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
 
             for (int tx = minTx; tx <= maxTx; tx++)
             {
+                if (!IsNeeded(tx, ty))
+                {
+                    continue;
+                }
+
                 // X 座標は経度方向（左右）で世界一周 wrap する
                 int fetchX = ((tx % maxTiles) + maxTiles) % maxTiles;
 
@@ -269,10 +305,11 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 null);
         }
 
-        // 5. SkiaSharp によるキャンバス描画
+        // 5. SkiaSharp によるキャンバス描画。面と線はキャンバスを回し、注記は位置だけを回して文字の向きを保つ
+        SKMatrix viewMatrix = rotation.CreateMatrix(logicalWidth, logicalHeight);
         if (parallel is not null)
         {
-            await DrawParallelAsync(parallel, canvas, loadedTiles, activeStyle, styleZoom, (float)pixelRatio, cancellationToken).ConfigureAwait(false);
+            await DrawParallelAsync(parallel, canvas, loadedTiles, activeStyle, styleZoom, (float)pixelRatio, viewMatrix, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return;
         }
@@ -283,6 +320,9 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
 
         var viewport = new SKRect(0, 0, (float)logicalWidth, (float)logicalHeight);
         var collisionGrid = new LabelCollisionGrid();
+
+        canvas.Save();
+        canvas.Concat(in viewMatrix);
 
         // パス 1: 全タイルの面（ポリゴン）
         for (int i = 0; i < loadedTiles.Count; i++)
@@ -299,15 +339,15 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         }
 
         // パス 2: 全タイルの線（道路・鉄道・ライン）
-        RenderTileLines(canvas, activeStyle, loadedTiles, styleZoom, bandTop: 0, cancellationToken);
+        RenderTileLines(canvas, activeStyle, loadedTiles, styleZoom, (float)pixelRatio, viewMatrix, bandTop: 0, cancellationToken);
+        canvas.Restore();
 
         // パス 3a: 全タイルのシンボル（経路番号の盾など）。注記より優先して配置する
         for (int i = 0; i < loadedTiles.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var item = loadedTiles[i];
-            SKMatrix tileToCanvasMatrix = SKMatrix.CreateTranslation(item.dx, item.dy);
-            tileToCanvasMatrix = tileToCanvasMatrix.PreConcat(SKMatrix.CreateScale(item.scale, item.scale));
+            SKMatrix tileToCanvasMatrix = viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy));
 
             activeStyle.RenderSymbols(canvas, item.tile, tileToCanvasMatrix, styleZoom, collisionGrid, viewport, cancellationToken);
         }
@@ -317,7 +357,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         {
             cancellationToken.ThrowIfCancellationRequested();
             var item = loadedTiles[i];
-            SKMatrix matrix = SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy);
+            SKMatrix matrix = viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy));
             activeStyle.RenderLineLabels(canvas, item.tile, matrix, styleZoom, collisionGrid, viewport, cancellationToken);
         }
 
@@ -326,8 +366,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         {
             cancellationToken.ThrowIfCancellationRequested();
             var item = loadedTiles[i];
-            SKMatrix tileToCanvasMatrix = SKMatrix.CreateTranslation(item.dx, item.dy);
-            tileToCanvasMatrix = tileToCanvasMatrix.PreConcat(SKMatrix.CreateScale(item.scale, item.scale));
+            SKMatrix tileToCanvasMatrix = viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy));
 
             activeStyle.RenderLabels(canvas, item.tile, tileToCanvasMatrix, styleZoom, collisionGrid, viewport, cancellationToken);
         }
@@ -337,8 +376,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         {
             cancellationToken.ThrowIfCancellationRequested();
             var item = loadedTiles[i];
-            SKMatrix tileToCanvasMatrix = SKMatrix.CreateTranslation(item.dx, item.dy);
-            tileToCanvasMatrix = tileToCanvasMatrix.PreConcat(SKMatrix.CreateScale(item.scale, item.scale));
+            SKMatrix tileToCanvasMatrix = viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy));
 
             activeStyle.RenderLowPriorityLabels(canvas, item.tile, tileToCanvasMatrix, styleZoom, collisionGrid, viewport, cancellationToken);
         }
@@ -456,6 +494,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         IVectorMapStyle style,
         int styleZoom,
         float pixelRatio,
+        SKMatrix viewMatrix,
         CancellationToken cancellationToken)
     {
         SKBitmap bitmap = parallel.Bitmap;
@@ -472,25 +511,25 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             foreach (var item in tiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                style.RenderSymbols(target, item.tile, SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy), styleZoom, collisionGrid, viewport, cancellationToken);
+                style.RenderSymbols(target, item.tile, viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy)), styleZoom, collisionGrid, viewport, cancellationToken);
             }
 
             foreach (var item in tiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                style.RenderLineLabels(target, item.tile, SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy), styleZoom, collisionGrid, viewport, cancellationToken);
+                style.RenderLineLabels(target, item.tile, viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy)), styleZoom, collisionGrid, viewport, cancellationToken);
             }
 
             foreach (var item in tiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                style.RenderLabels(target, item.tile, SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy), styleZoom, collisionGrid, viewport, cancellationToken);
+                style.RenderLabels(target, item.tile, viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy)), styleZoom, collisionGrid, viewport, cancellationToken);
             }
 
             foreach (var item in tiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                style.RenderLowPriorityLabels(target, item.tile, SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy), styleZoom, collisionGrid, viewport, cancellationToken);
+                style.RenderLowPriorityLabels(target, item.tile, viewMatrix.PreConcat(SKMatrix.CreateScaleTranslation(item.scale, item.scale, item.dx, item.dy)), styleZoom, collisionGrid, viewport, cancellationToken);
             }
         }
 
@@ -513,7 +552,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                     CancellationToken.None);
             }
 
-            await DrawBandsAsync(bitmap, tiles, style, styleZoom, pixelRatio, Math.Min(parallel.BandCount, height), cancellationToken).ConfigureAwait(false);
+            await DrawBandsAsync(bitmap, tiles, style, styleZoom, pixelRatio, viewMatrix, Math.Min(parallel.BandCount, height), cancellationToken).ConfigureAwait(false);
 
             if (labelTask is null)
             {
@@ -551,6 +590,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         IVectorMapStyle style,
         int styleZoom,
         float pixelRatio,
+        SKMatrix viewMatrix,
         int bandCount,
         CancellationToken cancellationToken)
     {
@@ -579,6 +619,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             // 帯の位置は物理ピクセルの行。先に帯の位置へ移動してから、論理ピクセルへ拡大する
             bandCanvas.Translate(0, -top);
             bandCanvas.Scale(pixelRatio);
+            bandCanvas.Concat(in viewMatrix);
 
             // 面 → 線の順に、全タイルを描く（逐次の描画と同じ）
             foreach (var item in tiles)
@@ -591,7 +632,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 bandCanvas.Restore();
             }
 
-            RenderTileLines(bandCanvas, style, tiles, styleZoom, top, cancellationToken);
+            RenderTileLines(bandCanvas, style, tiles, styleZoom, pixelRatio, viewMatrix, top, cancellationToken);
         }
 
         try
@@ -611,6 +652,8 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         IVectorMapStyle style,
         IReadOnlyList<(int tx, int ty, VectorTile tile, float scale, float dx, float dy, SKRectI bounds)> tiles,
         int styleZoom,
+        float pixelRatio,
+        SKMatrix viewMatrix,
         int bandTop,
         CancellationToken cancellationToken)
     {
@@ -681,7 +724,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             canvas.Save();
             if (style.ClipsLinesToTile)
             {
-                ClipToTile(canvas, item.bounds, bandTop);
+                ClipToTile(canvas, item.bounds, pixelRatio, viewMatrix, bandTop);
             }
 
             canvas.Translate(item.dx, item.dy);
@@ -692,11 +735,19 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
     }
 
     // タイルの範囲（画像の物理ピクセル）で切り抜く。呼び出し側の Save と Restore の内側で呼ぶ。行列は元に戻すので、切り抜きだけが残る。
+    // 回転しているときは、整数の画素の頂点を回した四角形で切り抜く（隣のタイルと同じ頂点になるので、境目の画素は一方だけに属する）。
     // bandTop は、描画先が画像の一部の帯のときの、帯の先頭の行
-    private static void ClipToTile(SKCanvas canvas, SKRectI bounds, int bandTop)
+    private static void ClipToTile(SKCanvas canvas, SKRectI bounds, float pixelRatio, SKMatrix viewMatrix, int bandTop)
     {
         SKMatrix matrix = canvas.TotalMatrix;
         canvas.SetMatrix(SKMatrix.CreateTranslation(0, -bandTop));
+        if (!viewMatrix.IsIdentity)
+        {
+            canvas.Scale(pixelRatio);
+            canvas.Concat(in viewMatrix);
+            canvas.Scale(1f / pixelRatio);
+        }
+
         canvas.ClipRect(bounds, SKClipOperation.Intersect, antialias: false);
         canvas.SetMatrix(matrix);
     }

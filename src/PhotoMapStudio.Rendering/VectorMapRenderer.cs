@@ -180,10 +180,12 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         double bottom = top + height;
 
         // 3. 必要なタイルの座標範囲計算
-        // 回転した画像が覆う範囲は、画像より広い（回転しなければ画像と同じ）
+        // 回転した画像が覆う範囲は、画像より広い（回転しなければ画像と同じ）。
+        // 回転するときは、線の切り抜きの丸め（最大 0.5 画素）で画像に入るタイルも候補に入れ、必要なものだけを IsNeeded で選ぶ
         (double coverageWidth, double coverageHeight) = rotation.GetCoverage(width, height);
-        double marginX = (coverageWidth - width) / 2.0;
-        double marginY = (coverageHeight - height) / 2.0;
+        double rounding = rotation.IsIdentity ? 0.0 : 0.5;
+        double marginX = ((coverageWidth - width) / 2.0) + rounding;
+        double marginY = ((coverageHeight - height) / 2.0) + rounding;
         double tileLeft = (left - marginX) / scaleRatio;
         double tileTop = (top - marginY) / scaleRatio;
         double tileRight = (right + marginX) / scaleRatio;
@@ -197,6 +199,29 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         // 4. タイルの非同期取得とデコード
         var loadedTiles = new List<(int tx, int ty, VectorTile tile, float scale, float dx, float dy, SKRectI bounds)>();
 
+        // タイルの境界の位置（北が上の画像の物理ピクセル）
+        double EdgePosition(int index, double origin) => (index * MercatorProjection.TileSize * scaleRatio) - origin;
+
+        // 整数の画素に丸めたタイルの範囲。隣のタイルと同じ式で境界を求めるので、間に隙間も重なりもできない
+        SKRectI TileBounds(int tx, int ty)
+        {
+            static int Edge(double position) => (int)Math.Round(position);
+            return new SKRectI(Edge(EdgePosition(tx, left)), Edge(EdgePosition(ty, top)), Edge(EdgePosition(tx + 1, left)), Edge(EdgePosition(ty + 1, top)));
+        }
+
+        // 回転した画像に入るタイルか。線をタイルの範囲で切り抜くスタイルでは、丸めた範囲だけが画像に入るタイルも、端の画素を受け持つ
+        bool IsNeeded(int tx, int ty)
+        {
+            if (rotation.IsIdentity
+                || rotation.Intersects(EdgePosition(tx, left), EdgePosition(ty, top), EdgePosition(tx + 1, left), EdgePosition(ty + 1, top), width, height))
+            {
+                return true;
+            }
+
+            SKRectI bounds = TileBounds(tx, ty);
+            return activeStyle.ClipsLinesToTile && rotation.Intersects(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, width, height);
+        }
+
         // タイルを、表示範囲の画素へ置く拡大率と位置を決める。物理ピクセルの値を画素密度で割り、論理ピクセル（キャンバスの拡大の前の座標）にする
         (int Tx, int Ty, VectorTile Tile, float Scale, float Dx, float Dy, SKRectI Bounds) Place(VectorTile placed, int tx, int ty)
         {
@@ -204,10 +229,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             float scale = (float)((MercatorProjection.TileSize * scaleRatio) / extent / pixelRatio);
             float dx = (float)(((tx * MercatorProjection.TileSize * scaleRatio) - left) / pixelRatio);
             float dy = (float)(((ty * MercatorProjection.TileSize * scaleRatio) - top) / pixelRatio);
-            // タイルの範囲（物理ピクセル）。隣のタイルと同じ式で境界を求めるので、間に隙間も重なりもできない
-            int Edge(int index, double origin) => (int)Math.Round((index * MercatorProjection.TileSize * scaleRatio) - origin);
-            var bounds = new SKRectI(Edge(tx, left), Edge(ty, top), Edge(tx + 1, left), Edge(ty + 1, top));
-            return (tx, ty, placed, scale, dx, dy, bounds);
+            return (tx, ty, placed, scale, dx, dy, TileBounds(tx, ty));
         }
 
         int attemptedTiles = 0;
@@ -225,8 +247,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
 
             for (int tx = minTx; tx <= maxTx; tx++)
             {
-                double displayTileSize = MercatorProjection.TileSize * scaleRatio;
-                if (!rotation.Intersects(((tx + 0.5) * displayTileSize) - centerWorldX, ((ty + 0.5) * displayTileSize) - centerWorldY, displayTileSize, width, height))
+                if (!IsNeeded(tx, ty))
                 {
                     continue;
                 }

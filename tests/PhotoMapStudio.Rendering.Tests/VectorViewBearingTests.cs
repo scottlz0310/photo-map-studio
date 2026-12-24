@@ -163,6 +163,31 @@ public class VectorViewBearingTests
         AssertFilled(image, $"bearing={bearing} center=({centerX}, {centerY})");
     }
 
+    [Theory]
+    [InlineData(90.0, 1152.0, 1152.0, false, false)] // 画像がタイル 1 枚とちょうど重なる
+    [InlineData(90.0, 1152.0, 1152.0, true, false)]
+    [InlineData(180.0, 1152.0, 1152.0, false, false)]
+    [InlineData(180.0, 1152.0, 1152.0, true, false)]
+    [InlineData(15.0, 1127.501, 1098.501, false, false)] // 丸めた切り抜きの範囲だけが、画像の右端に掛かる
+    [InlineData(15.0, 1127.501, 1098.501, true, true)]
+    public async Task 丸めた範囲だけが画像に入る隣のタイルは線を切り抜くスタイルのときだけ取得する(
+        double bearing, double centerX, double centerY, bool clipsLines, bool fetchesRightNeighbor)
+    {
+        var fetched = new ConcurrentBag<(int X, int Y)>();
+        IVectorMapStyle style = clipsLines ? new ClippedFillStyle() : new RecordingStyle();
+        var renderer = new VectorMapRenderer(
+            new MockVectorTileSource(Zoom, (_, x, y) => { fetched.Add((x, y)); return MvtTestTile.CreateWater(); }), style);
+
+        using VectorViewResult result = await renderer.RenderViewAsync(CreateLowZoomRequest(centerX, centerY, 256, 256) with { Bearing = bearing });
+
+        Assert.Contains((4, 4), fetched);
+        Assert.Equal(fetchesRightNeighbor, fetched.Contains((5, 4)));
+        if (bearing % 90 == 0)
+        {
+            Assert.Single(fetched);
+        }
+    }
+
     [Fact]
     public async Task タイルの境界に対する中心の位置と方位によらず画像の端の画素は欠けない()
     {
@@ -208,15 +233,21 @@ public class VectorViewBearingTests
 
     private static async Task<SKBitmap> RenderClippedFillAsync(double bearing, double centerX, double centerY, int width, int height, int bands)
     {
+        var renderer = new VectorMapRenderer(new MockVectorTileSource(Zoom, (_, _, _) => MvtTestTile.CreateWater()), new ClippedFillStyle());
+
+        using VectorViewResult result = await renderer.RenderViewAsync(
+            CreateLowZoomRequest(centerX, centerY, width, height) with { Bearing = bearing, BandCount = bands }).ConfigureAwait(false);
+        return SKBitmap.FromImage(result.Image);
+    }
+
+    /// <summary>ズーム 3 の世界ピクセル座標で中心を指定した要求。</summary>
+    private static VectorViewRequest CreateLowZoomRequest(double centerX, double centerY, int width, int height)
+    {
         const int LowZoom = 3;
         const double WorldSize = 256 << LowZoom;
         double longitude = (centerX / WorldSize * 360.0) - 180.0;
         double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * centerY / WorldSize)))) * 180.0 / Math.PI;
-        var renderer = new VectorMapRenderer(new MockVectorTileSource(Zoom, (_, _, _) => MvtTestTile.CreateWater()), new ClippedFillStyle());
-
-        using VectorViewResult result = await renderer.RenderViewAsync(
-            new VectorViewRequest(latitude, longitude, LowZoom, width, height) { Bearing = bearing, BandCount = bands }).ConfigureAwait(false);
-        return SKBitmap.FromImage(result.Image);
+        return new VectorViewRequest(latitude, longitude, LowZoom, width, height);
     }
 
     private static void AssertFilled(SKBitmap image, string condition)

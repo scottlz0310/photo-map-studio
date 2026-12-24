@@ -7,9 +7,8 @@ namespace PhotoMapStudio.Rendering;
 /// </summary>
 internal readonly struct ViewRotation
 {
-    // 線を切り抜く範囲（IVectorMapStyle.ClipsLinesToTile）は、タイルの境界を整数の画素に丸める。
-    // 丸めで境界が動く最大の幅だけタイルを広く見て、画像の端の画素を受け持つタイルを落とさない
-    private const double BoundaryRounding = 0.5;
+    // 辺が触れるだけの矩形を、浮動小数点の誤差で「重なる」と判定しないための幅（物理ピクセル）。画素に影響しない大きさにする
+    private const double ContactTolerance = 1e-6;
 
     private readonly double cos;
     private readonly double sin;
@@ -43,32 +42,29 @@ internal readonly struct ViewRotation
             0, 0, 1);
     }
 
-    /// <summary>画像が覆う地面を囲む、北が上の矩形の寸法（物理ピクセル。回転するときは、タイルの境界の丸めの分を含む）。</summary>
+    /// <summary>画像が覆う地面を囲む、北が上の矩形の寸法。</summary>
     public (double Width, double Height) GetCoverage(double width, double height)
         => this.IsIdentity
             ? (width, height)
-            : (
-                (width * Math.Abs(this.cos)) + (height * Math.Abs(this.sin)) + (2 * BoundaryRounding),
-                (width * Math.Abs(this.sin)) + (height * Math.Abs(this.cos)) + (2 * BoundaryRounding));
+            : ((width * Math.Abs(this.cos)) + (height * Math.Abs(this.sin)), (width * Math.Abs(this.sin)) + (height * Math.Abs(this.cos)));
 
     /// <summary>
-    /// 正方形のタイルが、回転した画像の範囲と重なるか。<see cref="GetCoverage"/> の矩形には、画像に入らない四隅のタイルも含まれるため、取得の前に除く。
+    /// 地図の上の矩形が、回転した画像の範囲と重なるか。矩形は、北が上の画像の座標（左上が原点の物理ピクセル）で渡す。
+    /// <see cref="GetCoverage"/> の矩形には、画像に入らない四隅のタイルも含まれるため、取得の前に除く。
     /// </summary>
-    /// <param name="offsetX">画像の中心から見た、タイルの中心の位置（北が上の座標）。</param>
-    /// <param name="offsetY">画像の中心から見た、タイルの中心の位置（北が上の座標。南が正）。</param>
-    /// <param name="tileSize">タイルの一辺（物理ピクセル。ほかの引数も同じ）。</param>
-    /// <param name="width">画像の幅。</param>
-    /// <param name="height">画像の高さ。</param>
-    public bool Intersects(double offsetX, double offsetY, double tileSize, double width, double height)
+    public bool Intersects(double left, double top, double right, double bottom, double width, double height)
     {
-        if (this.IsIdentity)
-        {
-            return true;
-        }
+        double offsetX = ((left + right) - width) / 2.0;
+        double offsetY = ((top + bottom) - height) / 2.0;
+        double halfWidth = (right - left) / 2.0;
+        double halfHeight = (bottom - top) / 2.0;
 
-        double tileReach = ((tileSize / 2.0) + BoundaryRounding) * (Math.Abs(this.cos) + Math.Abs(this.sin));
+        // 回転した画像の座標で、矩形の中心の位置と、矩形が縦横に届く幅
         double x = (offsetX * this.cos) + (offsetY * this.sin);
         double y = (offsetY * this.cos) - (offsetX * this.sin);
-        return Math.Abs(x) < (width / 2.0) + tileReach && Math.Abs(y) < (height / 2.0) + tileReach;
+        double reachX = (halfWidth * Math.Abs(this.cos)) + (halfHeight * Math.Abs(this.sin));
+        double reachY = (halfWidth * Math.Abs(this.sin)) + (halfHeight * Math.Abs(this.cos));
+        return Math.Abs(x) < (width / 2.0) + reachX - ContactTolerance
+            && Math.Abs(y) < (height / 2.0) + reachY - ContactTolerance;
     }
 }

@@ -14,7 +14,7 @@
 
 ## Tiles への依存の版
 
-Rendering の nupkg は、`PhotoMapStudio.Tiles` への依存を `>= <Tiles の csproj の既定の Version>`（現在は `0.1.0`）で宣言します。
+Rendering の nupkg は、`PhotoMapStudio.Tiles` への依存を `>= <Tiles の csproj の既定の Version>`（現在は `0.2.0`）で宣言します。
 
 - Rendering の版は、`-p:Version` ではなく **`-p:RenderingPackageVersion`** で渡します（ワークフローがタグから渡します）。`-p:Version` は、グローバルプロパティとして参照先の Tiles にも流れ、nupkg が宣言する Tiles への依存が、存在しない版になってしまうためです。
 - **Tiles を公開したら**、`src/PhotoMapStudio.Tiles/PhotoMapStudio.Tiles.csproj` の既定の `<Version>` を公開した版へ更新します。この更新は `renovate.json` のカスタムマネージャー（`customManagers`）が nuget.org の公開版を検出して PR を自動作成するため、その PR を取り込む運用とします（#152）。

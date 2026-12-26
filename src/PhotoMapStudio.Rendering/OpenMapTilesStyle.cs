@@ -301,7 +301,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             cyclePath.Color = CyclePathColor;
             using SKPaint footPath = path.Clone();
             footPath.Color = FootPathColor;
-            RenderDashedPaths(canvas, roadLayer, path, pathDashOn, pathDashOff, view, feature => IsPath(feature.GetString("class")), feature => GetPathKind(feature) switch
+            RenderDashedPaths(canvas, roadLayer, path, pathDashOn, pathDashOff, view, feature => IsVisiblePath(feature, zoom), feature => GetPathKind(feature) switch
             {
                 PathKind.Cycle => cyclePath,
                 PathKind.Foot => footPath,
@@ -313,7 +313,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             }
 
             // 鉄道の実線本体はそのまま描き、白い破線の枕木だけタイル範囲へジオメトリクリップする
-            RenderTransportationRailways(canvas, roadLayer, railway, view);
+            RenderTransportationRailways(canvas, roadLayer, railway, zoom, view);
             using SKPaint ties = railway.Clone();
             ties.Color = SKColors.White;
             ties.StrokeWidth = 1.2f / tileScale;
@@ -324,14 +324,14 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             if (clipDashedToTile)
             {
                 RenderDashedPaths(canvas, roadLayer, ties, railDashOn, railDashOff, view,
-                    feature => (feature.GetString("class") ?? string.Empty) is "rail" or "transit" or "subway" or "tram",
+                    feature => IsVisibleRailway(feature, zoom),
                     clipToTileBounds: true,
                     rightNeighborLayer: rightRoads,
                     bottomNeighborLayer: bottomRoads);
             }
             else
             {
-                RenderTransportationRailways(canvas, roadLayer, ties, view);
+                RenderTransportationRailways(canvas, roadLayer, ties, zoom, view);
             }
         }
 
@@ -616,7 +616,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         }
     }
 
-    private static void RenderTransportationRailways(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, in TileView view)
+    private static void RenderTransportationRailways(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, int zoom, in TileView view)
     {
         LayerBounds bounds = LayerBounds.For(layer);
         float margin = view.StrokeMargin(paint.StrokeWidth);
@@ -629,8 +629,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 continue;
             }
 
-            string cls = feature.GetString("class") ?? string.Empty;
-            if (cls is "rail" or "transit" or "subway" or "tram")
+            if (IsVisibleRailway(feature, zoom))
             {
                 DrawFeatureLines(canvas, feature, paint);
             }
@@ -913,6 +912,24 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             }
         }
     }
+
+    /// <summary>
+    /// 地下鉄などのトンネルと、歩道・自転車道を描き始めるズーム。これより低いと、市街地では道路に重なって読めなくなる。
+    /// </summary>
+    private const int DenseLineMinZoom = 15;
+
+    /// <summary>小道を描くか。踏み分け道・山道はどのズームでも描く（山では唯一の道のため）。</summary>
+    private static bool IsVisiblePath(VectorTileFeature feature, int zoom)
+        => IsPath(feature.GetString("class")) && (zoom >= DenseLineMinZoom || GetPathKind(feature) == PathKind.Trail);
+
+    /// <summary>線路を描くか。<c>class=rail</c> のトンネルはどのズームでも描く（省くと、山間部で鉄道が途切れて見えるため）。</summary>
+    private static bool IsVisibleRailway(VectorTileFeature feature, int zoom)
+        => feature.GetString("class") switch
+        {
+            "rail" => true,
+            "transit" or "subway" or "tram" => zoom >= DenseLineMinZoom || feature.GetString("brunnel") != "tunnel",
+            _ => false,
+        };
 
     internal static bool IsPath(string? roadClass) => roadClass is "path" or "pedestrian" or "footway" or "cycleway" or "steps";
 

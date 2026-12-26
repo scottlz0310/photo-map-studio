@@ -18,6 +18,7 @@
 
 - `PhotoMapStudio.Tiles` の `VectorTileDecoder` は、レイヤーの地物を、`VectorTileLayer.Features` が最初に使われたときに読むようにした（PhotoGeoExplorer #418）。描かないレイヤー（低いズームの建物・番地など）を読む時間とメモリーがなくなり、初めて見る場所の描画が速くなる。描画の結果は変わらない。あとから読んだ分の割り当て量を `VectorTile.DeferredDecodeBytes` で取得できる。地物の中身だけが壊れたタイルは、「読めないタイル」とせず、読めた地物だけを返す。
 - `PhotoMapStudio.Rendering` の `DecodedTileCache` は、使われたレイヤーの分だけを容量に数えるようにした（PhotoGeoExplorer #418）。市街地の 1 画面分が容量に収まらず、描き直すたびにデコードし直すことが減る。`PrefetchAsync` は、これまでどおり地物まで読んでおく。
+- `PhotoMapStudio.Rendering` の `OpenMapTilesStyle` は、ズーム 14 以下で、地下鉄などのトンネルと、歩道・自転車道を描かないようにした（PhotoGeoExplorer #418）。市街地で道路に重なって読みにくかったため。ズーム 15 以上は変わらない。鉄道（`class=rail`）のトンネルと、踏み分け道・山道は、低いズームでも描く。
 - `.gitignore` に `.env.*`（`.env.example` は除く）を追加し、`.env.production` などの環境変数ファイルを誤ってコミットしないようにした。
 - .NET SDK の版を、ワークフローの直書き（`dotnet-version`、6 箇所）から `global.json` に移した。CI は `global-json-file` で同じ版を入れる。ローカルの `dotnet` も、`global.json` の版（11.0.101 以上の同じ機能バンド）を使う。
 - アプリのコンパイル対象の Windows SDK を 22621 から 26100 に上げた（`CommunityToolkit.WinUI.Controls.Sizers` 8.3 が 26100 用の DLL しか持たないため）。動作する最小の OS（`10.0.19041.0`）は変わらない。

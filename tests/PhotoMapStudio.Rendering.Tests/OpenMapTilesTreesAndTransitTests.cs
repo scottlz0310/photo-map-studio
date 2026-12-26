@@ -169,6 +169,52 @@ public sealed class OpenMapTilesTreesAndTransitTests
         Assert.Equal(drawn, CountOpaque(bitmap, 20, 96, 180, 104) > 0);
     }
 
+    // 低いズームの市街地で線が混み合うため、地下鉄などのトンネルと、歩道・自転車道はズーム 15 から描く。
+    // 山間部の鉄道のトンネルと山道は、途切れたり消えたりしないよう、低いズームでも描く
+    [Theory]
+    [InlineData("transit", "subway", "tunnel", 14, false)]
+    [InlineData("transit", "subway", "tunnel", 15, true)]
+    [InlineData("transit", "subway", "bridge", 14, true)]
+    [InlineData("transit", "subway", null, 14, true)]
+    [InlineData("transit", "tram", null, 14, true)]
+    [InlineData("rail", "rail", "tunnel", 10, true)]
+    [InlineData("rail", "rail", "tunnel", 14, true)]
+    [InlineData("path", "footway", null, 14, false)]
+    [InlineData("path", "footway", null, 15, true)]
+    [InlineData("path", "steps", null, 14, false)]
+    [InlineData("path", "cycleway", null, 14, false)]
+    [InlineData("path", "cycleway", null, 15, true)]
+    [InlineData("path", "path", null, 13, true)]
+    [InlineData("path", null, null, 14, true)]
+    public void 低いズームでは地下鉄のトンネルと歩道を省く(string roadClass, string? subclass, string? brunnel, int zoom, bool drawn)
+    {
+        var properties = new Dictionary<string, object> { ["class"] = roadClass };
+        if (subclass is not null)
+        {
+            properties["subclass"] = subclass;
+        }
+
+        if (brunnel is not null)
+        {
+            properties["brunnel"] = brunnel;
+        }
+
+        using var style = new OpenMapTilesStyle();
+        using var bitmap = new SKBitmap(Size, Size);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        var line = new VectorTileFeature
+        {
+            GeometryType = VectorGeometryType.LineString,
+            Properties = properties,
+            GeometryParts = [[new(0, 100), new(Size, 100)]],
+        };
+
+        style.RenderLines(canvas, Tile("transportation", line), 1f, zoom, CancellationToken.None);
+
+        Assert.Equal(drawn, CountOpaque(bitmap, 20, 96, 180, 104) > 0);
+    }
+
     [Theory]
     [InlineData("cycleway", "Cycle")]
     [InlineData("footway", "Foot")]

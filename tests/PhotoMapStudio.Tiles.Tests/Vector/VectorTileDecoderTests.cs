@@ -152,6 +152,114 @@ public class VectorTileDecoderTests
         Assert.Equal([new VectorPoint(100, 200), new VectorPoint(300, 200), new VectorPoint(300, 500)], line);
     }
 
+    [Fact]
+    public void 地物はレイヤーが使われたときに読み使わないレイヤーは読まない()
+    {
+        VectorTile tile = VectorTileDecoder.Decode([.. CreateSampleWaterPolygonTile(), .. CreateSampleRoadNameTile()]);
+        Assert.Equal(["water", "transportation_name"], tile.Layers.Select(l => l.Name));
+        Assert.Equal(0, tile.DeferredDecodeBytes);
+
+        Assert.Single(tile.GetLayer("water")!.Features);
+
+        long afterWater = tile.DeferredDecodeBytes;
+        Assert.True(afterWater > 0);
+        Assert.Equal(0, tile.GetLayer("transportation_name")!.DeferredDecodeBytes);
+
+        // 読むのは 1 回だけで、使い直しても増えない
+        Assert.Same(tile.GetLayer("water")!.Features, tile.GetLayer("water")!.Features);
+        Assert.Equal(afterWater, tile.DeferredDecodeBytes);
+    }
+
+    [Fact]
+    public void デコードのあとで入力のバイト列を書き換えても地物は変わらない()
+    {
+        byte[] pbf = CreateSampleWaterPolygonTile();
+        VectorTile tile = VectorTileDecoder.Decode(pbf);
+
+        Array.Clear(pbf);
+
+        Assert.Equal("ocean", Assert.Single(tile.Layers[0].Features).GetString("class"));
+    }
+
+    [Fact]
+    public void 属性の辞書が地物より後にあっても読める()
+    {
+        using var layer = new MemoryStream();
+        WriteTag(layer, 2, 2);
+        WriteBytes(layer, [0x12, 0x02, 0x00, 0x00, 0x18, 0x01]); // tags = [0, 0]、type = Point
+        WriteTag(layer, 3, 2);
+        WriteString(layer, "class");
+        WriteTag(layer, 4, 2);
+        WriteBytes(layer, [0x0A, 0x01, (byte)'a']);
+        WriteTag(layer, 1, 2);
+        WriteString(layer, "poi");
+        using var stream = new MemoryStream();
+        WriteTag(stream, 3, 2);
+        WriteBytes(stream, layer.ToArray());
+
+        VectorTile tile = VectorTileDecoder.Decode(stream.ToArray());
+
+        Assert.Equal("a", Assert.Single(tile.GetLayer("poi")!.Features).GetString("class"));
+    }
+
+    [Fact]
+    public void 複数のスレッドから同時に使っても地物は1回だけ読む()
+    {
+        VectorTileLayer layer = VectorTileDecoder.Decode(CreateSampleRoadNameTile()).Layers[0];
+        var results = new IReadOnlyList<VectorTileFeature>[16];
+
+        Parallel.For(0, results.Length, i => results[i] = layer.Features);
+
+        Assert.All(results, r => Assert.Same(results[0], r));
+    }
+
+    // 長さが残りを超える項目。int に収まらない長さで、位置が戻ったり例外になったりしない
+    [Theory]
+    [InlineData(100ul)]
+    [InlineData(0x7FFFFFFFul)]
+    [InlineData(0xFFFFFFF0ul)]
+    [InlineData(ulong.MaxValue)]
+    public void 長さが残りを超える項目は例外にせず読み飛ばす(ulong length)
+    {
+        foreach (int field in new[] { 2, 3, 4, 9 })
+        {
+            using var layer = new MemoryStream();
+            WriteTag(layer, 1, 2);
+            WriteString(layer, "water");
+            WriteTag(layer, field, 2);
+            WriteVarint(layer, length);
+            using var stream = new MemoryStream();
+            WriteTag(stream, 3, 2);
+            WriteBytes(stream, layer.ToArray());
+
+            Assert.True(VectorTileDecoder.TryDecode(stream.ToArray(), out VectorTile tile));
+            Assert.Empty(Assert.Single(tile.Layers).Features);
+        }
+    }
+
+    // 地物は描画の途中で読まれるため、壊れた内容で例外を出すと、読めないタイルとして扱えず描画が落ちる
+    [Fact]
+    public void 壊れた内容でも地物を読むときに例外にしない()
+    {
+        byte[][] samples = [CreateSampleWaterPolygonTile(), CreateSamplePoiPointTile(), CreateSampleRoadNameTile()];
+        byte[] replacements = [0x00, 0x01, 0x7F, 0x80, 0xFF];
+        foreach (byte[] sample in samples)
+        {
+            for (int i = 0; i < sample.Length; i++)
+            {
+                foreach (byte replacement in replacements)
+                {
+                    byte[] broken = [.. sample];
+                    broken[i] = replacement;
+                    foreach (VectorTileLayer layer in VectorTileDecoder.Decode(broken).Layers)
+                    {
+                        _ = layer.Features.Count;
+                    }
+                }
+            }
+        }
+    }
+
     // 名称・ref・class・network は、地物ごとに有無が違う（ref だけの道路、network のない道路がある）
     private static byte[] CreateSampleRoadNameTile()
     {

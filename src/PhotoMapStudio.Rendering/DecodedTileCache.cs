@@ -8,6 +8,7 @@ namespace PhotoMapStudio.Rendering;
 /// </summary>
 /// <remarks>
 /// 容量は、タイルごとのデコード時のメモリ割り当て量の見積もりの合計で数える。見積もりは実際の保持量と一致しない。
+/// 地物はレイヤーが使われたときに読むため、見積もりは描画のあとに増える。次にタイルを追加するときに数え直して、超えた分を捨てる。
 /// 1 枚の描画に要る分は、容量を超えていても捨てない（追加した直後の 1 件は残す）。
 /// 欠落したタイル（配信元にない・取得できない）は覚えない。
 /// </remarks>
@@ -17,7 +18,6 @@ public sealed class DecodedTileCache
     private readonly Dictionary<TileKey, LinkedListNode<Entry>> map = [];
     private readonly LinkedList<Entry> lru = new();
     private readonly long capacityBytes;
-    private long usedBytes;
 
     /// <summary>キャッシュを初期化する。</summary>
     /// <param name="capacityBytes">容量（デコード時のメモリ割り当て量の見積もりの合計。バイト）。正の値。</param>
@@ -46,7 +46,7 @@ public sealed class DecodedTileCache
         {
             lock (this.gate)
             {
-                return this.usedBytes;
+                return this.SumBytes();
             }
         }
     }
@@ -75,26 +75,40 @@ public sealed class DecodedTileCache
         {
             if (this.map.TryGetValue(key, out LinkedListNode<Entry>? existing))
             {
-                this.usedBytes -= existing.Value.Bytes;
                 this.lru.Remove(existing);
                 this.map.Remove(key);
             }
 
             this.map[key] = this.lru.AddFirst(new Entry(key, tile, size));
-            this.usedBytes += size;
+            long usedBytes = this.SumBytes();
 
             // 追加した 1 件は、容量を超えていても残す（1 枚の描画に要る分まで捨てない）
-            while (this.usedBytes > this.capacityBytes && this.lru.Count > 1)
+            while (usedBytes > this.capacityBytes && this.lru.Count > 1)
             {
                 LinkedListNode<Entry> last = this.lru.Last!;
                 this.lru.RemoveLast();
                 this.map.Remove(last.Value.Key);
-                this.usedBytes -= last.Value.Bytes;
+                usedBytes -= last.Value.Bytes;
             }
         }
     }
 
+    private long SumBytes()
+    {
+        long total = 0;
+        foreach (Entry entry in this.lru)
+        {
+            total += entry.Bytes;
+        }
+
+        return total;
+    }
+
     internal readonly record struct TileKey(string SourceId, int Z, int X, int Y);
 
-    private sealed record Entry(TileKey Key, VectorTile Tile, long Bytes);
+    private sealed record Entry(TileKey Key, VectorTile Tile, long InitialBytes)
+    {
+        /// <summary>追加したときの見積もりと、そのあとに読んだ地物の分の合計。</summary>
+        public long Bytes => this.InitialBytes + this.Tile.DeferredDecodeBytes;
+    }
 }

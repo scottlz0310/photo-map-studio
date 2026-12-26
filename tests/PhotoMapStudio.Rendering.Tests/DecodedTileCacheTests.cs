@@ -45,6 +45,30 @@ public class DecodedTileCacheTests
     }
 
     [Fact]
+    public void 追加のあとで読んだ地物の分も容量に数えて次の追加で捨てる()
+    {
+        VectorTile used = VectorTileDecoder.Decode(MvtTestTile.CreateWater());
+        VectorTile unused = VectorTileDecoder.Decode(MvtTestTile.CreateWater());
+        var cache = new DecodedTileCache(400);
+        cache.Add(Key(1), used, 100);
+        cache.Add(Key(2), unused, 100);
+        Assert.Equal(200, cache.UsedBytes);
+
+        Assert.All(used.Layers, layer => Assert.NotEmpty(layer.Features));
+
+        Assert.True(used.DeferredDecodeBytes > 300);
+        Assert.Equal(200 + used.DeferredDecodeBytes, cache.UsedBytes);
+        Assert.Equal(2, cache.Count);
+
+        // 地物を読んで大きくなったタイルだけが、次の追加で捨てられる
+        cache.Add(Key(3), NewTile(), 100);
+
+        Assert.False(cache.TryGet(Key(1), out _));
+        Assert.True(cache.TryGet(Key(2), out _));
+        Assert.Equal(200, cache.UsedBytes);
+    }
+
+    [Fact]
     public void 同じキーを追加し直すと大きさを置き換える()
     {
         var cache = new DecodedTileCache(10_000);

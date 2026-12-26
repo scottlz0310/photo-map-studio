@@ -138,6 +138,13 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             {
                 throw CreateUnreadableTileException(BuildRequestUri(activeSource, request.TileSource, tileZoom, x, y));
             }
+
+            // 地物はレイヤーが使われるまで読まれないため、ここで読んでおき、次の描画でデコードを待たせない
+            foreach (VectorTileLayer layer in load.Tile?.Layers ?? [])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _ = layer.Features;
+            }
         }
 
         // 最後のタイルの処理中にキャンセルされた場合も、正常完了として返さない

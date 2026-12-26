@@ -4,6 +4,7 @@ using System.Text;
 
 using PhotoMapStudio.Rendering.Tests.TestSupport;
 using PhotoMapStudio.Tiles;
+using PhotoMapStudio.Tiles.Vector;
 
 namespace PhotoMapStudio.Rendering.Tests;
 
@@ -68,6 +69,12 @@ public class VectorPrefetchTests
             new[] { (BaseZoom, TileX, TileY), (BaseZoom, TileX, TileY + 1), (BaseZoom, TileX + 1, TileY), (BaseZoom, TileX + 1, TileY + 1) },
             fetched.OrderBy(t => t).ToArray());
         Assert.Equal(4, cache.Count);
+        foreach ((int z, int x, int y) in fetched)
+        {
+            // 地物まで読んであり、次の描画でデコードを待たせない
+            Assert.True(cache.TryGet(new DecodedTileCache.TileKey(source.SourceId, z, x, y), out VectorTile? tile));
+            Assert.True(tile.DeferredDecodeBytes > 0);
+        }
 
         // 事前デコード済みのタイルだけで描けるので、描画は取得しない
         using VectorViewResult result = await renderer.RenderViewAsync(RenderRequest());

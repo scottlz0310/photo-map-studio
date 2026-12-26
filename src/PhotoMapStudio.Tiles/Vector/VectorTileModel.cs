@@ -92,6 +92,28 @@ public sealed class VectorTileFeature
 /// </summary>
 public sealed class VectorTileLayer
 {
+    private readonly Lazy<IReadOnlyList<VectorTileFeature>>? deferredFeatures;
+    private readonly IReadOnlyList<VectorTileFeature> features = [];
+    private long deferredDecodeBytes;
+
+    /// <summary>地物を指定して作るレイヤーを初期化する。</summary>
+    public VectorTileLayer()
+    {
+    }
+
+    /// <summary>地物を、最初に使われたときに読むレイヤーを初期化する。</summary>
+    /// <param name="decodeFeatures">地物を読む処理。複数スレッドから同時に使われても 1 回だけ呼ぶ。</param>
+    internal VectorTileLayer(Func<IReadOnlyList<VectorTileFeature>> decodeFeatures)
+    {
+        this.deferredFeatures = new Lazy<IReadOnlyList<VectorTileFeature>>(() =>
+        {
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            IReadOnlyList<VectorTileFeature> decoded = decodeFeatures();
+            Volatile.Write(ref this.deferredDecodeBytes, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
+            return decoded;
+        });
+    }
+
     /// <summary>レイヤー名。</summary>
     public required string Name { get; init; }
 
@@ -101,8 +123,22 @@ public sealed class VectorTileLayer
     /// <summary>レイヤーの MVT バージョン（通常 2）。</summary>
     public uint Version { get; init; } = 2;
 
-    /// <summary>レイヤーに含まれる地物一覧。</summary>
-    public IReadOnlyList<VectorTileFeature> Features { get; init; } = [];
+    /// <summary>
+    /// レイヤーに含まれる地物一覧。<see cref="VectorTileDecoder"/> が作るレイヤーでは、最初に使われたときに読む。
+    /// 複数スレッドから同時に使ってよい。
+    /// </summary>
+    public IReadOnlyList<VectorTileFeature> Features
+    {
+        get => this.deferredFeatures?.Value ?? this.features;
+        init
+        {
+            this.features = value;
+            this.deferredFeatures = null;
+        }
+    }
+
+    /// <summary>あとから地物を読んだときのメモリ割り当て量（バイト）。まだ読んでいなければ 0。</summary>
+    internal long DeferredDecodeBytes => Volatile.Read(ref this.deferredDecodeBytes);
 }
 
 /// <summary>
@@ -112,6 +148,24 @@ public sealed class VectorTile
 {
     /// <summary>タイルに含まれる全レイヤー。</summary>
     public IReadOnlyList<VectorTileLayer> Layers { get; init; } = [];
+
+    /// <summary>
+    /// デコードのあとで、使われたレイヤーの地物を読んだときのメモリ割り当て量の合計（バイト）。
+    /// レイヤーが使われるたびに増えるため、保持量を見積もる側（キャッシュなど）は、都度読み直す。
+    /// </summary>
+    public long DeferredDecodeBytes
+    {
+        get
+        {
+            long total = 0;
+            for (int i = 0; i < this.Layers.Count; i++)
+            {
+                total += this.Layers[i].DeferredDecodeBytes;
+            }
+
+            return total;
+        }
+    }
 
     /// <summary>
     /// 指定された名前のレイヤーを検索して取得する。

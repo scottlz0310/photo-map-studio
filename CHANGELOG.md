@@ -16,12 +16,15 @@
 
 ### Changed
 
+- `PhotoMapStudio.Tiles` の `VectorTileDecoder` は、レイヤーの地物を、`VectorTileLayer.Features` が最初に使われたときに読むようにした（PhotoGeoExplorer #418）。描かないレイヤー（低いズームの建物・番地など）を読む時間とメモリーがなくなり、初めて見る場所の描画が速くなる。描画の結果は変わらない。あとから読んだ分の割り当て量を `VectorTile.DeferredDecodeBytes` で取得できる。地物の中身だけが壊れたタイルは、「読めないタイル」とせず、読めた地物だけを返す。
+- `PhotoMapStudio.Rendering` の `DecodedTileCache` は、使われたレイヤーの分だけを容量に数えるようにした（PhotoGeoExplorer #418）。市街地の 1 画面分が容量に収まらず、描き直すたびにデコードし直すことが減る。`PrefetchAsync` は、これまでどおり地物まで読んでおく。
 - `.gitignore` に `.env.*`（`.env.example` は除く）を追加し、`.env.production` などの環境変数ファイルを誤ってコミットしないようにした。
 - .NET SDK の版を、ワークフローの直書き（`dotnet-version`、6 箇所）から `global.json` に移した。CI は `global-json-file` で同じ版を入れる。ローカルの `dotnet` も、`global.json` の版（11.0.101 以上の同じ機能バンド）を使う。
 - アプリのコンパイル対象の Windows SDK を 22621 から 26100 に上げた（`CommunityToolkit.WinUI.Controls.Sizers` 8.3 が 26100 用の DLL しか持たないため）。動作する最小の OS（`10.0.19041.0`）は変わらない。
 
 ### Fixed
 
+- `PhotoMapStudio.Tiles` の `VectorTileDecoder` で、項目の長さが極端に大きい壊れたデータを読むと、位置が戻って読み取りが終わらない、または例外になり得る不具合を直した。残りを超える長さは、項目が途中で切れているものとして扱う。
 - `PhotoMapStudio.Rendering` の `VectorMapRenderer` で、注記を並列に描く指定（`ParallelLabels`）のとき、描画のキャンセルや失敗のあとに、注記側の例外が `TaskScheduler.UnobservedTaskException` に出る不具合を直した。面・線の描画が先に例外で終わると、注記のタスクの例外を誰も観測していなかった。利用側がこのイベントをクラッシュとして扱うと、描画を取り消しただけでクラッシュの記録が残る（PhotoGeoExplorer #483）。呼び出し元へ伝わる例外は変わらない。
 
 ## [0.5.0] - 2026-12-06

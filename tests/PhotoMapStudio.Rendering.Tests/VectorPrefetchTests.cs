@@ -4,6 +4,7 @@ using System.Text;
 
 using PhotoMapStudio.Rendering.Tests.TestSupport;
 using PhotoMapStudio.Tiles;
+using PhotoMapStudio.Tiles.Vector;
 
 namespace PhotoMapStudio.Rendering.Tests;
 
@@ -68,6 +69,12 @@ public class VectorPrefetchTests
             new[] { (BaseZoom, TileX, TileY), (BaseZoom, TileX, TileY + 1), (BaseZoom, TileX + 1, TileY), (BaseZoom, TileX + 1, TileY + 1) },
             fetched.OrderBy(t => t).ToArray());
         Assert.Equal(4, cache.Count);
+        foreach ((int z, int x, int y) in fetched)
+        {
+            // 地物まで読んであり、次の描画でデコードを待たせない
+            Assert.True(cache.TryGet(new DecodedTileCache.TileKey(source.SourceId, z, x, y), out VectorTile? tile));
+            Assert.True(tile.DeferredDecodeBytes > 0);
+        }
 
         // 事前デコード済みのタイルだけで描けるので、描画は取得しない
         using VectorViewResult result = await renderer.RenderViewAsync(RenderRequest());
@@ -144,16 +151,20 @@ public class VectorPrefetchTests
         Assert.Equal(0, cache.Count);
     }
 
-    [Fact]
-    public async Task 途中でキャンセルされたら残りは取得せず保存済みのタイルは完成したものだけになる()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)] // 最後のタイル
+    public async Task 途中でキャンセルされたら残りは取得せず保存済みのタイルは完成したものだけになる(int cancelAtFetch)
     {
-        int fetches = 0;
+        var fetched = new List<(int Z, int X, int Y)>();
         using var cts = new CancellationTokenSource();
         using var style = new OpenMapTilesStyle();
-        var source = new MockVectorTileSource(BaseZoom, (_, _, _) =>
+        var source = new MockVectorTileSource(BaseZoom, (z, x, y) =>
         {
-            // 1 枚目の取得の直後に取り消す
-            if (Interlocked.Increment(ref fetches) == 1)
+            // 取得の直後に取り消す。このタイルは地物を読み終えていないので、キャッシュへ入れない
+            fetched.Add((z, x, y));
+            if (fetched.Count == cancelAtFetch)
             {
                 cts.Cancel();
             }
@@ -165,8 +176,31 @@ public class VectorPrefetchTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => renderer.PrefetchAsync(PrefetchRequest(), cts.Token));
 
-        Assert.Equal(1, fetches);
-        Assert.Equal(1, cache.Count);
+        Assert.Equal(cancelAtFetch, fetched.Count);
+        Assert.Equal(cancelAtFetch - 1, cache.Count);
+        foreach ((int z, int x, int y) in fetched.Take(cancelAtFetch - 1))
+        {
+            Assert.True(cache.TryGet(new DecodedTileCache.TileKey(source.SourceId, z, x, y), out VectorTile? tile));
+            Assert.True(tile.DeferredDecodeBytes > 0);
+        }
+    }
+
+    [Fact]
+    public async Task 描画でキャッシュに入ったタイルも事前デコードで地物まで読む()
+    {
+        using var style = new OpenMapTilesStyle();
+        var source = new MockVectorTileSource(BaseZoom, (_, _, _) => MvtTestTile.CreateWater());
+        var cache = new DecodedTileCache(10_000_000);
+        var key = new DecodedTileCache.TileKey(source.SourceId, BaseZoom, TileX, TileY);
+        VectorTile tile = VectorTileDecoder.Decode(MvtTestTile.CreateWater());
+        cache.Add(key, tile, 100);
+        Assert.Equal(0, tile.DeferredDecodeBytes);
+
+        await new VectorMapRenderer(source, style, cache).PrefetchAsync(PrefetchRequest());
+
+        Assert.True(cache.TryGet(key, out VectorTile? cached));
+        Assert.Same(tile, cached);
+        Assert.True(tile.DeferredDecodeBytes > 0);
     }
 
     [Theory]

@@ -14,6 +14,7 @@ public static class VectorTileDecoder
     /// <summary>
     /// MVT バイト列（未圧縮または GZip 圧縮）をデコードして <see cref="VectorTile"/> を生成する。
     /// </summary>
+    /// <remarks>地物は、レイヤーの <see cref="VectorTileLayer.Features"/> が最初に使われたときに読む（使わないレイヤーの地物は読まない）。</remarks>
     /// <param name="data">ベクタータイルのバイナリデータ。</param>
     /// <returns>デコードされたベクタータイル。データが空または無効な場合は空のレイヤー一覧を持つタイル。</returns>
     public static VectorTile Decode(ReadOnlySpan<byte> data)
@@ -89,16 +90,13 @@ public static class VectorTileDecoder
         return destStream.ToArray();
     }
 
+    /// <summary>レイヤーの名前と範囲だけを読む。地物は、最初に使われたときに <see cref="DecodeFeatures"/> で読む。</summary>
     private static VectorTileLayer? DecodeLayer(ReadOnlySpan<byte> bytes)
     {
         var reader = new ProtobufReader(bytes);
-
         string? name = null;
         uint extent = 4096;
         uint version = 2;
-        var keys = new List<string>();
-        var values = new List<object>();
-        var featureBytesList = new List<byte[]>();
 
         while (reader.TryReadTag(out int fieldNumber, out int wireType))
         {
@@ -108,28 +106,6 @@ public static class VectorTileDecoder
                     if (reader.TryReadString(out string str))
                     {
                         name = str;
-                    }
-                    break;
-
-                case 2 when wireType == 2: // features (repeated)
-                    if (reader.TryReadBytes(out ReadOnlySpan<byte> fBytes))
-                    {
-                        featureBytesList.Add(fBytes.ToArray());
-                    }
-                    break;
-
-                case 3 when wireType == 2: // keys (repeated string)
-                    if (reader.TryReadString(out string key))
-                    {
-                        keys.Add(key);
-                    }
-                    break;
-
-                case 4 when wireType == 2: // values (repeated Value)
-                    if (reader.TryReadBytes(out ReadOnlySpan<byte> vBytes))
-                    {
-                        object? val = DecodeValue(vBytes);
-                        values.Add(val ?? string.Empty);
                     }
                     break;
 
@@ -158,23 +134,68 @@ public static class VectorTileDecoder
             return null;
         }
 
-        var features = new List<VectorTileFeature>(featureBytesList.Count);
-        for (int i = 0; i < featureBytesList.Count; i++)
-        {
-            VectorTileFeature? feature = DecodeFeature(featureBytesList[i], keys, values);
-            if (feature is not null)
-            {
-                features.Add(feature);
-            }
-        }
-
-        return new VectorTileLayer
+        // 入力の寿命に依存しないよう、レイヤーごとに写しを持つ（地物を読んだレイヤーから順に解放できる）
+        byte[] layerBytes = bytes.ToArray();
+        return new VectorTileLayer(() => DecodeFeatures(layerBytes))
         {
             Name = name,
             Extent = extent,
             Version = version,
-            Features = features,
         };
+    }
+
+    /// <summary>レイヤーの地物をすべて読む。壊れた内容でも例外にせず、読めた分だけを返す。</summary>
+    private static List<VectorTileFeature> DecodeFeatures(ReadOnlySpan<byte> bytes)
+    {
+        // 属性の辞書（keys・values）は地物より後にも置けるため、先に辞書だけを読む
+        var keys = new List<string>();
+        var values = new List<object>();
+        int featureCount = 0;
+        var reader = new ProtobufReader(bytes);
+        while (reader.TryReadTag(out int fieldNumber, out int wireType))
+        {
+            switch (fieldNumber)
+            {
+                case 2 when wireType == 2: // features (repeated)
+                    featureCount++;
+                    reader.Skip(wireType);
+                    break;
+
+                case 3 when wireType == 2: // keys (repeated string)
+                    if (reader.TryReadString(out string key))
+                    {
+                        keys.Add(key);
+                    }
+                    break;
+
+                case 4 when wireType == 2: // values (repeated Value)
+                    if (reader.TryReadBytes(out ReadOnlySpan<byte> valueBytes))
+                    {
+                        values.Add(DecodeValue(valueBytes) ?? string.Empty);
+                    }
+                    break;
+
+                default:
+                    reader.Skip(wireType);
+                    break;
+            }
+        }
+
+        var features = new List<VectorTileFeature>(featureCount);
+        reader = new ProtobufReader(bytes);
+        while (reader.TryReadTag(out int fieldNumber, out int wireType))
+        {
+            if (fieldNumber != 2 || wireType != 2)
+            {
+                reader.Skip(wireType);
+            }
+            else if (reader.TryReadBytes(out ReadOnlySpan<byte> featureBytes))
+            {
+                features.Add(DecodeFeature(featureBytes, keys, values));
+            }
+        }
+
+        return features;
     }
 
     private static object? DecodeValue(ReadOnlySpan<byte> bytes)
@@ -214,7 +235,7 @@ public static class VectorTileDecoder
         return null;
     }
 
-    private static VectorTileFeature? DecodeFeature(
+    private static VectorTileFeature DecodeFeature(
         ReadOnlySpan<byte> bytes,
         List<string> keys,
         List<object> values)
@@ -460,13 +481,13 @@ public static class VectorTileDecoder
                 return false;
             }
 
-            int len = (int)length;
-            if (len < 0 || this.position + len > this.span.Length)
+            if (length > (ulong)(this.span.Length - this.position))
             {
                 result = default;
                 return false;
             }
 
+            int len = (int)length;
             result = this.span.Slice(this.position, len);
             this.position += len;
             return true;
@@ -523,7 +544,7 @@ public static class VectorTileDecoder
                 case 2: // Length-delimited
                     if (this.TryReadVarint(out ulong len))
                     {
-                        this.position = Math.Min(this.position + (int)len, this.span.Length);
+                        this.position += (int)Math.Min(len, (ulong)(this.span.Length - this.position));
                     }
                     break;
                 case 5: // Fixed32

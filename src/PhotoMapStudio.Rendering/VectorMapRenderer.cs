@@ -133,7 +133,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             cancellationToken.ThrowIfCancellationRequested();
 
             // 欠落（配信範囲外）のタイルは、入れるものがないので飛ばす。取得の失敗・読めない内容は、最適化の失敗として呼び出し側へ返す
-            TileLoad load = await this.LoadTileAsync(activeSource, tileZoom, x, y, request.Session, allowIncompleteMaps: false, cancellationToken).ConfigureAwait(false);
+            TileLoad load = await this.LoadTileAsync(activeSource, tileZoom, x, y, request.Session, allowIncompleteMaps: false, decodeFeatures: true, cancellationToken).ConfigureAwait(false);
             if (load.Status == TileLoadStatus.Unreadable)
             {
                 throw CreateUnreadableTileException(BuildRequestUri(activeSource, request.TileSource, tileZoom, x, y));
@@ -262,7 +262,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 }
 
                 renderContext.RequestedTileCount++;
-                TileLoad load = await this.LoadTileAsync(activeSource, tileZoom, fetchX, ty, session, renderContext.AllowIncompleteMaps, cancellationToken).ConfigureAwait(false);
+                TileLoad load = await this.LoadTileAsync(activeSource, tileZoom, fetchX, ty, session, renderContext.AllowIncompleteMaps, decodeFeatures: false, cancellationToken).ConfigureAwait(false);
                 switch (load.Status)
                 {
                     case TileLoadStatus.Loaded:
@@ -388,9 +388,10 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
     /// <summary>
     /// 1 枚のタイルを、デコード済みキャッシュ、なければ取得とデコードで得る。描画と事前デコードで共有する。
     /// キャッシュへは、デコードが済んだタイルだけを 1 枚ずつ入れる（途中の状態は入れない）。
+    /// 地物は、描画ではレイヤーが使われたときに読み、事前デコード（<paramref name="decodeFeatures"/>）ではキャッシュへ入れる前に読む。
     /// </summary>
     private async Task<TileLoad> LoadTileAsync(IVectorTileSource source, int zoom, int x, int y,
-        TileFetchSession? session, bool allowIncompleteMaps, CancellationToken cancellationToken)
+        TileFetchSession? session, bool allowIncompleteMaps, bool decodeFeatures, CancellationToken cancellationToken)
     {
         // 動的に版を解決する取得元（OpenFreeMap の TileJSON など）は、解決の前後で識別子が変わる。キャッシュの鍵の版と取得するタイルの版を
         // 揃えるため、解決した識別子を鍵にし、同じ識別子でタイルを取得する（CachedVectorTileSource と同じ作法。通信を止めているときは解決しない）
@@ -404,6 +405,11 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             cacheKey = new DecodedTileCache.TileKey(effectiveSourceId, zoom, x, y);
             if (this.decodedTileCache.TryGet(cacheKey, out VectorTile? cachedTile))
             {
+                if (decodeFeatures)
+                {
+                    DecodeAllFeatures(cachedTile, cancellationToken);
+                }
+
                 return new TileLoad(TileLoadStatus.Loaded, cachedTile);
             }
         }
@@ -451,6 +457,11 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         }
 
         long decodedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+        if (decodeFeatures)
+        {
+            DecodeAllFeatures(tile, cancellationToken);
+        }
+
         if (effectiveSourceId is not null
             && (session?.IsCacheOnly == true
                 || string.Equals(effectiveSourceId, await source.GetSourceIdAsync(cancellationToken).ConfigureAwait(false), StringComparison.Ordinal)))
@@ -460,6 +471,18 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         }
 
         return new TileLoad(TileLoadStatus.Loaded, tile);
+    }
+
+    private static void DecodeAllFeatures(VectorTile tile, CancellationToken cancellationToken)
+    {
+        foreach (VectorTileLayer layer in tile.Layers)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _ = layer.Features;
+        }
+
+        // 最後のレイヤーを読む間のキャンセルも見落とさない
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static Uri BuildRequestUri(IVectorTileSource activeSource, TileSource? tileSource, int zoom, int x, int y)

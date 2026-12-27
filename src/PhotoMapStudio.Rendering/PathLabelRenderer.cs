@@ -126,9 +126,8 @@ internal static class PathLabelRenderer
             List<SKPoint>? run = null;
             for (int i = 1; i < part.Count; i++)
             {
-                SKPoint a = matrix.MapPoint(new SKPoint(part[i - 1].X, part[i - 1].Y));
-                SKPoint b = matrix.MapPoint(new SKPoint(part[i].X, part[i].Y));
-                if (!Clip(a, b, clip, out SKPoint from, out SKPoint to))
+                if (!PerspectiveSegment.TryMap(matrix, part[i - 1], part[i], out SKPoint a, out SKPoint b)
+                    || !Clip(a, b, clip, out SKPoint from, out SKPoint to))
                 {
                     run = null;
                     continue;

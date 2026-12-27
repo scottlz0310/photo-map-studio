@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 
 using PhotoMapStudio.Rendering.Tests.TestSupport;
-using PhotoMapStudio.Tiles.Vector;
 
 using SkiaSharp;
 
@@ -16,12 +15,6 @@ public class VectorViewBearingTests
     private const int Zoom = 14;
     private const int TileX = 14370;
     private const int TileY = 6488;
-
-    // 中心から見て北・東・南・西にある印の色
-    private static readonly SKColor North = new(200, 0, 0);
-    private static readonly SKColor East = new(0, 200, 0);
-    private static readonly SKColor South = new(0, 0, 200);
-    private static readonly SKColor West = new(200, 200, 0);
 
     public static TheoryData<double, double, int, bool> BearingsAndDrawModes()
     {
@@ -47,7 +40,7 @@ public class VectorViewBearingTests
     {
         using SKBitmap image = await RenderAsync(new CompassStyle(), 200, 200, bearing);
 
-        SKColor color = expected switch { "N" => North, "E" => East, "S" => South, _ => West };
+        SKColor color = expected switch { "N" => CompassStyle.North, "E" => CompassStyle.East, "S" => CompassStyle.South, _ => CompassStyle.West };
         Assert.Equal(color, image.GetPixel(100, 40));
     }
 
@@ -63,7 +56,7 @@ public class VectorViewBearingTests
         double radians = bearing * Math.PI / 180.0;
         double x = 100 - (60 * Math.Sin(radians));
         double y = 100 - (60 * Math.Cos(radians));
-        Assert.Equal(North, image.GetPixel((int)(x * ratio), (int)(y * ratio)));
+        Assert.Equal(CompassStyle.North, image.GetPixel((int)(x * ratio), (int)(y * ratio)));
 
         (SKPoint anchor, SKMatrix canvasMatrix, SKRect viewport) = Assert.Single(style.LabelCalls);
         Assert.Equal(x, anchor.X, 0.01);
@@ -264,71 +257,5 @@ public class VectorViewBearingTests
         double longitude = ((TileX + 0.5) / n * 360.0) - 180.0;
         double latitude = Math.Atan(Math.Sinh(Math.PI * (1 - (2 * (TileY + 0.5) / n)))) * 180.0 / Math.PI;
         return new VectorViewRequest(latitude, longitude, Zoom, width, height);
-    }
-
-    /// <summary>中心から見て東西南北に印の面を描き、北の印の位置を注記として記録するスタイル。中心のタイルだけを使う。</summary>
-    private sealed class CompassStyle : IVectorMapStyle
-    {
-        // タイルの中央から 60 論理ピクセル（ズーム 14 では、タイルの 1 画素が 1/16 論理ピクセル）
-        private const float Center = 2048;
-        private const float Distance = 60 * 16;
-        private const float HalfSize = 12 * 16;
-
-        public ConcurrentBag<(SKPoint Anchor, SKMatrix CanvasMatrix, SKRect Viewport)> LabelCalls { get; } = [];
-
-        public string StyleId => "compass";
-
-        public SKColor BackgroundColor => SKColors.White;
-
-        public void RenderPolygons(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
-        {
-            DrawMark(canvas, 0, -Distance, North);
-            DrawMark(canvas, Distance, 0, East);
-            DrawMark(canvas, 0, Distance, South);
-            DrawMark(canvas, -Distance, 0, West);
-        }
-
-        public void RenderLines(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
-        {
-        }
-
-        public void RenderLabels(SKCanvas canvas, VectorTile tile, SKMatrix tileToCanvasMatrix, int zoom, LabelCollisionGrid collisionGrid, SKRect viewport, CancellationToken cancellationToken)
-        {
-            SKPoint center = tileToCanvasMatrix.MapPoint(new SKPoint(Center, Center));
-            if (SKPoint.Distance(center, new SKPoint(viewport.MidX, viewport.MidY)) < 1f)
-            {
-                this.LabelCalls.Add((tileToCanvasMatrix.MapPoint(new SKPoint(Center, Center - Distance)), canvas.TotalMatrix, viewport));
-            }
-        }
-
-        private static void DrawMark(SKCanvas canvas, float x, float y, SKColor color)
-        {
-            using var paint = new SKPaint { Color = color };
-            canvas.DrawRect(new SKRect(Center + x - HalfSize, Center + y - HalfSize, Center + x + HalfSize, Center + y + HalfSize), paint);
-        }
-    }
-
-    /// <summary>線の描画で、タイルの範囲より広く半透明で塗るスタイル。</summary>
-    private sealed class ClippedFillStyle : IVectorMapStyle
-    {
-        public string StyleId => "clipped-fill";
-
-        public SKColor BackgroundColor => SKColors.Transparent;
-
-        public bool ClipsLinesToTile => true;
-
-        public void RenderPolygons(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
-        {
-        }
-
-        public void RenderLines(SKCanvas canvas, VectorTile tile, float tileScale, int zoom, CancellationToken cancellationToken)
-        {
-            using var paint = new SKPaint { Color = new SKColor(255, 0, 0, 128) };
-            canvas.DrawRect(new SKRect(-1000, -1000, 5096, 5096), paint);
-        }
-
-        public void RenderLabels(SKCanvas canvas, VectorTile tile, SKMatrix tileToCanvasMatrix, int zoom, LabelCollisionGrid collisionGrid, SKRect viewport, CancellationToken cancellationToken)
-        {
-        }
     }
 }

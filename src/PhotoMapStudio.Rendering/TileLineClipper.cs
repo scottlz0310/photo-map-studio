@@ -324,12 +324,7 @@ internal static class TileLineClipper
         }
 
         using SKPath path = builder.Detach();
-        CameraFront front = CameraFront.Of(canvas);
-        if (!front.Contains(path.Bounds))
-        {
-            front.DrawDashedLine(canvas, path.Points, paint, dashOn, dashOff, runStartDistance);
-        }
-        else if (runStartDistance > 0 && period > 0)
+        if (runStartDistance > 0 && period > 0)
         {
             using SKPathEffect effect = SKPathEffect.CreateDash([dashOn, dashOff], (float)(runStartDistance % period));
             using SKPaint runPaint = paint.Clone();

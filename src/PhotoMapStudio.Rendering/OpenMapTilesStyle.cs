@@ -251,7 +251,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                     }
                     else
                     {
-                        DrawDashedFeatureLines(canvas, feature, boundary, dashOn, dashOff);
+                        DrawFeatureLines(canvas, feature, boundary);
                     }
                 }
             }
@@ -331,7 +331,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             }
             else
             {
-                RenderTransportationRailways(canvas, roadLayer, ties, zoom, view, (railDashOn, railDashOff));
+                RenderTransportationRailways(canvas, roadLayer, ties, zoom, view);
             }
         }
 
@@ -595,7 +595,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         }
     }
 
-    private static void RenderTransportationRailways(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, int zoom, in TileView view, (float On, float Off)? dash = null)
+    private static void RenderTransportationRailways(SKCanvas canvas, VectorTileLayer layer, SKPaint paint, int zoom, in TileView view)
     {
         LayerBounds bounds = LayerBounds.For(layer);
         float margin = view.StrokeMargin(paint.StrokeWidth);
@@ -608,16 +608,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 continue;
             }
 
-            if (!IsVisibleRailway(feature, zoom))
-            {
-                continue;
-            }
-
-            if (dash is { } pattern)
-            {
-                DrawDashedFeatureLines(canvas, feature, paint, pattern.On, pattern.Off);
-            }
-            else
+            if (IsVisibleRailway(feature, zoom))
             {
                 DrawFeatureLines(canvas, feature, paint);
             }
@@ -655,7 +646,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
             if (extent.Left >= area.Left && extent.Right <= area.Right && extent.Top >= area.Top && extent.Bottom <= area.Bottom)
             {
-                DrawDashedFeatureLines(canvas, feature, featurePaint, dashOn, dashOff);
+                DrawFeatureLines(canvas, feature, featurePaint);
                 continue;
             }
 
@@ -683,20 +674,20 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
     private static void DrawClippedDashedLines(SKCanvas canvas, VectorTileFeature feature, SKPaint paint, float dashOn, float dashOff, SKRect area)
     {
-        CameraFront front = CameraFront.Of(canvas);
+        double period = dashOn + dashOff;
         for (int p = 0; p < feature.GeometryParts.Count; p++)
         {
-            SKPoint[] points = CameraFront.ToPoints(feature.GeometryParts[p]);
+            IReadOnlyList<VectorPoint> line = feature.GeometryParts[p];
 
             // 範囲と交わる連続した区間（頂点の添字の範囲）と、その始点までの距離を求める
             var runs = new List<(int First, int Last, double Distance)>();
             double distance = 0;
             int first = -1;
             double firstDistance = 0;
-            for (int k = 0; k < points.Length - 1; k++)
+            for (int k = 0; k < line.Count - 1; k++)
             {
-                SKPoint a = points[k];
-                SKPoint b = points[k + 1];
+                VectorPoint a = line[k];
+                VectorPoint b = line[k + 1];
                 bool intersects = Math.Max(a.X, b.X) >= area.Left && Math.Min(a.X, b.X) <= area.Right
                     && Math.Max(a.Y, b.Y) >= area.Top && Math.Min(a.Y, b.Y) <= area.Bottom;
                 if (intersects)
@@ -720,12 +711,23 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
             if (first >= 0)
             {
-                runs.Add((first, points.Length - 1, firstDistance));
+                runs.Add((first, line.Count - 1, firstDistance));
             }
 
             foreach ((int runFirst, int runLast, double runDistance) in runs)
             {
-                front.DrawDashedLine(canvas, points[runFirst..(runLast + 1)], paint, dashOn, dashOff, runDistance);
+                using var builder = new SKPathBuilder();
+                builder.MoveTo(line[runFirst].X, line[runFirst].Y);
+                for (int k = runFirst + 1; k <= runLast; k++)
+                {
+                    builder.LineTo(line[k].X, line[k].Y);
+                }
+
+                using SKPath path = builder.Detach();
+                using SKPathEffect effect = SKPathEffect.CreateDash([dashOn, dashOff], (float)(runDistance % period));
+                using SKPaint runPaint = paint.Clone();
+                runPaint.PathEffect = effect;
+                canvas.DrawPath(path, runPaint);
             }
         }
     }
@@ -885,7 +887,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             }
             else
             {
-                DrawDashedFeatureLines(canvas, feature, ticks, tickOn, tickOff);
+                DrawFeatureLines(canvas, feature, ticks);
             }
         }
     }
@@ -973,10 +975,13 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
     private static float ZoomScale(int zoom) => (float)Math.Pow(2, (zoom - 16) * 0.75);
 
-    /// <summary>地物の折れ線を実線で描く。破線は <see cref="DrawDashedFeatureLines"/> で描く。</summary>
+    /// <summary>地物の折れ線を描く。傾けた地図では、カメラの後ろへ回る線がほかの線とつながらないようにする（<see cref="CameraFront"/>）。</summary>
     internal static void DrawFeatureLines(SKCanvas canvas, VectorTileFeature feature, SKPaint paint)
     {
         CameraFront front = CameraFront.Of(canvas);
+
+        // 破線は、切り落とすと位相がずれる。1 本ずつ描けばつながらないので、切らずに分けて描く
+        bool separate = paint.PathEffect is not null && !feature.GeometryParts.All(front.ContainsAll);
         using var builder = new SKPathBuilder();
         for (int p = 0; p < feature.GeometryParts.Count; p++)
         {
@@ -986,26 +991,21 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 continue;
             }
 
+            if (separate)
+            {
+                CameraFront.AddWholeLine(builder, line);
+                using SKPath single = builder.Detach();
+                canvas.DrawPath(single, paint);
+                continue;
+            }
+
             front.AddLine(builder, line);
         }
 
-        using SKPath path = builder.Detach();
-        canvas.DrawPath(path, paint);
-    }
-
-    /// <summary>地物の折れ線を破線で描く。<paramref name="paint"/> には、同じ破線を設定しておく。</summary>
-    internal static void DrawDashedFeatureLines(SKCanvas canvas, VectorTileFeature feature, SKPaint paint, float dashOn, float dashOff)
-    {
-        CameraFront front = CameraFront.Of(canvas);
-        if (feature.GeometryParts.All(front.ContainsAll))
+        if (!separate)
         {
-            DrawFeatureLines(canvas, feature, paint);
-            return;
-        }
-
-        foreach (IReadOnlyList<VectorPoint> line in feature.GeometryParts)
-        {
-            front.DrawDashedLine(canvas, CameraFront.ToPoints(line), paint, dashOn, dashOff, startDistance: 0);
+            using SKPath path = builder.Detach();
+            canvas.DrawPath(path, paint);
         }
     }
 

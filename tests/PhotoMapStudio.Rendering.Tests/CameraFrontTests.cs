@@ -22,6 +22,7 @@ public class CameraFrontTests
         { "osm", "transportation", "track", false },
         { "osm", "transportation", "aerialway", false },
         { "osm", "boundary", null, false },
+        { "overlay", "transportation", "primary", false },
         { "osm", "waterway", "river", false },
         { "osm", "water", null, true },
         { "osm", "landcover", "wood", true },
@@ -36,7 +37,8 @@ public class CameraFrontTests
     {
         using var osm = new OpenMapTilesStyle();
         using var gsi = new GsiVectorStyle();
-        IVectorMapStyle style = styleName == "osm" ? osm : gsi;
+        using var overlay = new OpenMapTilesRoadOverlayStyle();
+        IVectorMapStyle style = styleName switch { "osm" => osm, "gsi" => gsi, _ => overlay };
         var random = new Scatter();
         int painted = 0;
         for (int i = 0; i < 12; i++)
@@ -58,39 +60,53 @@ public class CameraFrontTests
         Assert.True(painted > 1000, $"painted={painted}");
     }
 
-    [Fact]
-    public void 破線の位相は見えない始点からの距離に合わせる()
+    [Theory]
+    [InlineData("osm", "transportation", "path", null, 7)]
+    [InlineData("osm", "transportation", "track", null, 9)]
+    [InlineData("osm", "transportation", "rail", null, 12)]
+    [InlineData("osm", "boundary", null, null, 11)]
+    [InlineData("gsi", "AdmBdry", null, null, 9)]
+    [InlineData("overlay", "transportation", "path", null, 9)]
+    [InlineData("overlay", "transportation", "track", null, 9)]
+    [InlineData("overlay", "transportation", "primary", "tunnel", 9)]
+    public void カメラの後ろから続く破線は周期の整数倍だけ短い線と同じに描く(string styleName, string layer, string? featureClass, string? brunnel, int period)
     {
-        using var bitmap = new SKBitmap(Width, Height);
-        using var canvas = new SKCanvas(bitmap);
-        canvas.Clear(SKColors.White);
-        canvas.Concat(new ViewCamera(0, 45, Width, Height).CreateMatrix(Width, Height));
-        using var paint = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Stroke, StrokeWidth = 6 };
+        using var osm = new OpenMapTilesStyle();
+        using var gsi = new GsiVectorStyle();
+        using var overlay = new OpenMapTilesRoadOverlayStyle();
+        IVectorMapStyle style = styleName switch { "osm" => osm, "gsi" => gsi, _ => overlay };
 
-        // カメラの後ろ（手前）の y = 2000 から、画面の中央の y = 200 まで。中央の手前 100 が線、その手前 100 が間になる
-        CameraFront.Of(canvas).DrawDashedLine(canvas, [new SKPoint(300, 2000), new SKPoint(300, 200)], paint, 100, 100, startDistance: 100);
+        // 画面の中心から手前へ伸びる線。奥行きが 0 になるのは約 850 先なので、長い線だけがカメラの後ろから始まる
+        const int Behind = 1800;
+        int front = Behind - (1010 / period * period);
+        SKColor[] Draw(int length) => Paint(style, layer, featureClass, polygon: false, bearing: 0,
+            [[[new VectorPoint(2048, 2048 + length), new VectorPoint(2048, 2048)]]], brunnel);
 
-        SKMatrix matrix = new ViewCamera(0, 45, Width, Height).CreateMatrix(Width, Height);
-        Assert.Equal(SKColors.Black, PixelAt(new SKPoint(300, 250)));
-        Assert.Equal(SKColors.White, PixelAt(new SKPoint(300, 350)));
+        SKColor[] expected = Draw(front);
+        SKColor[] actual = Draw(Behind);
 
-        SKColor PixelAt(SKPoint ground)
-        {
-            SKPoint point = matrix.MapPoint(ground);
-            return bitmap.GetPixel((int)point.X, (int)point.Y);
-        }
+        // 線と間の両方が写っていること
+        IEnumerable<SKColor> center = Enumerable.Range(Height / 2, Height / 2).Select(y => expected[(y * Width) + (Width / 2)]);
+        Assert.True(center.Distinct().Count() > 1);
+        Assert.InRange(expected.Zip(actual).Count(static p => Difference(p.First, p.Second) > 32), 0, 10);
     }
 
     private static int Difference(SKColor a, SKColor b)
         => Math.Max(Math.Abs(a.Red - b.Red), Math.Max(Math.Abs(a.Green - b.Green), Math.Abs(a.Blue - b.Blue)));
 
     private static SKColor[] Paint(
-        IVectorMapStyle style, string layer, string? featureClass, bool polygon, double bearing, IReadOnlyList<IReadOnlyList<VectorPoint>>[] features)
+        IVectorMapStyle style, string layer, string? featureClass, bool polygon, double bearing, IReadOnlyList<IReadOnlyList<VectorPoint>>[] features,
+        string? brunnel = null)
     {
         var properties = new Dictionary<string, object> { ["admin_level"] = 2L };
         if (featureClass is not null)
         {
             properties["class"] = featureClass;
+        }
+
+        if (brunnel is not null)
+        {
+            properties["brunnel"] = brunnel;
         }
 
         var tile = new VectorTile

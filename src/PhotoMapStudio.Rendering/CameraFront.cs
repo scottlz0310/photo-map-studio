@@ -10,6 +10,7 @@ namespace PhotoMapStudio.Rendering;
 /// <remarks>
 /// Skia にもカメラの後ろを除く処理があるが、複数の輪郭を持つパス（複数の折れ線・穴のある面・破線）に、後ろへ出ていく輪郭と
 /// 後ろから入ってくる輪郭が混ざると、両者がつながり、関係のない広い範囲が塗られる。切り落とした端は画像の外の遠くへ写るので、見える部分は変わらない。
+/// 1 本ずつ描く破線は、Skia に任せても正しく写る。
 /// </remarks>
 internal readonly struct CameraFront
 {
@@ -23,27 +24,16 @@ internal readonly struct CameraFront
     /// <summary>位置がカメラの前にあるか。</summary>
     public bool Contains(SKPoint point) => this.Depth(point) >= PerspectiveSegment.MinDepth;
 
-    /// <summary>矩形の全体がカメラの前にあるか。傾けていなければ、いつも前にある。</summary>
-    public bool Contains(SKRect area)
-        => this.IsFlat
-            || (this.Contains(new SKPoint(area.Left, area.Top)) && this.Contains(new SKPoint(area.Right, area.Top))
-                && this.Contains(new SKPoint(area.Left, area.Bottom)) && this.Contains(new SKPoint(area.Right, area.Bottom)));
-
     /// <summary>折れ線の、カメラの前の部分をパスに足す。</summary>
     public void AddLine(SKPathBuilder builder, IReadOnlyList<VectorPoint> line)
     {
         if (this.ContainsAll(line))
         {
-            builder.MoveTo(line[0].X, line[0].Y);
-            for (int i = 1; i < line.Count; i++)
-            {
-                builder.LineTo(line[i].X, line[i].Y);
-            }
-
+            AddWholeLine(builder, line);
             return;
         }
 
-        foreach ((List<SKPoint> points, _) in this.Split(ToPoints(line)))
+        foreach (List<SKPoint> points in this.Split(line))
         {
             AddPolyline(builder, points);
         }
@@ -71,7 +61,7 @@ internal readonly struct CameraFront
             SKPoint current = ToPoint(ring[i]);
             if (this.Contains(previous) != this.Contains(current))
             {
-                front.Add(this.Cross(previous, current).Point);
+                front.Add(this.Cross(previous, current));
             }
 
             if (this.Contains(current))
@@ -89,26 +79,13 @@ internal readonly struct CameraFront
         }
     }
 
-    /// <summary>
-    /// ひと続きの折れ線を破線で描く。カメラの前の部分だけを描き、破線の位相は元の線の始点からの距離に合わせる。
-    /// </summary>
-    /// <param name="canvas">描画先。</param>
-    /// <param name="points">折れ線の頂点。</param>
-    /// <param name="paint">線のペイント。破線の指定は、位相を合わせたものに置き換える。</param>
-    /// <param name="dashOn">破線の、線の長さ。</param>
-    /// <param name="dashOff">破線の、間の長さ。</param>
-    /// <param name="startDistance">元の線の始点から、この折れ線の始点までの距離。</param>
-    public void DrawDashedLine(SKCanvas canvas, IReadOnlyList<SKPoint> points, SKPaint paint, float dashOn, float dashOff, double startDistance)
+    /// <summary>折れ線の全体を、切り落とさずにパスに足す。</summary>
+    public static void AddWholeLine(SKPathBuilder builder, IReadOnlyList<VectorPoint> line)
     {
-        foreach ((List<SKPoint> run, double distance) in this.Split(points))
+        builder.MoveTo(line[0].X, line[0].Y);
+        for (int i = 1; i < line.Count; i++)
         {
-            using var builder = new SKPathBuilder();
-            AddPolyline(builder, run);
-            using SKPath path = builder.Detach();
-            using SKPathEffect effect = SKPathEffect.CreateDash([dashOn, dashOff], (float)((startDistance + distance) % (dashOn + dashOff)));
-            using SKPaint runPaint = paint.Clone();
-            runPaint.PathEffect = effect;
-            canvas.DrawPath(path, runPaint);
+            builder.LineTo(line[i].X, line[i].Y);
         }
     }
 
@@ -131,61 +108,45 @@ internal readonly struct CameraFront
         return true;
     }
 
-    public static SKPoint[] ToPoints(IReadOnlyList<VectorPoint> line)
-    {
-        var points = new SKPoint[line.Count];
-        for (int i = 0; i < points.Length; i++)
-        {
-            points[i] = ToPoint(line[i]);
-        }
-
-        return points;
-    }
-
     private bool IsFlat => this.matrix.Persp0 == 0f && this.matrix.Persp1 == 0f;
 
-    // カメラの前にある区間と、折れ線の始点から区間の始点までの距離
-    private List<(List<SKPoint> Points, double Distance)> Split(IReadOnlyList<SKPoint> line)
+    // 折れ線のうち、カメラの前にある区間
+    private List<List<SKPoint>> Split(IReadOnlyList<VectorPoint> line)
     {
-        var runs = new List<(List<SKPoint> Points, double Distance)>();
+        var runs = new List<List<SKPoint>>();
         List<SKPoint>? run = null;
-        double distance = 0;
         for (int i = 1; i < line.Count; i++)
         {
-            SKPoint a = line[i - 1];
-            SKPoint b = line[i];
-            double length = SKPoint.Distance(a, b);
+            SKPoint a = ToPoint(line[i - 1]);
+            SKPoint b = ToPoint(line[i]);
             bool startsInFront = this.Contains(a);
             bool endsInFront = this.Contains(b);
             if (startsInFront || endsInFront)
             {
                 if (run is null)
                 {
-                    (SKPoint point, double t) = startsInFront ? (a, 0) : this.Cross(a, b);
-                    run = [point];
-                    runs.Add((run, distance + (t * length)));
+                    run = [startsInFront ? a : this.Cross(a, b)];
+                    runs.Add(run);
                 }
 
-                run.Add(endsInFront ? b : this.Cross(a, b).Point);
+                run.Add(endsInFront ? b : this.Cross(a, b));
             }
 
             if (!endsInFront)
             {
                 run = null;
             }
-
-            distance += length;
         }
 
         return runs;
     }
 
-    private (SKPoint Point, double T) Cross(SKPoint a, SKPoint b)
+    private SKPoint Cross(SKPoint a, SKPoint b)
     {
         double from = this.Depth(a);
         double to = this.Depth(b);
         double t = (from - PerspectiveSegment.MinDepth) / (from - to);
-        return (new SKPoint((float)(a.X + ((b.X - a.X) * t)), (float)(a.Y + ((b.Y - a.Y) * t))), t);
+        return new SKPoint((float)(a.X + ((b.X - a.X) * t)), (float)(a.Y + ((b.Y - a.Y) * t)));
     }
 
     private float Depth(SKPoint point) => PerspectiveSegment.Depth(this.matrix, point);

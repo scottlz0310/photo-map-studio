@@ -92,16 +92,13 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         IsAntialias = true,
     };
 
-    // 行政境界の破線（タイル座標）
-    private static readonly (float On, float Off) AdmBdryDash = (6f, 3f);
-
     private readonly SKPaint admBdryPaint = new()
     {
         Color = new SKColor(0x9E, 0x9E, 0x9E), // #9E9E9E (行政境界)
         Style = SKPaintStyle.Stroke,
         StrokeWidth = 1.0f,
         IsAntialias = true,
-        PathEffect = SKPathEffect.CreateDash([AdmBdryDash.On, AdmBdryDash.Off], 0),
+        PathEffect = SKPathEffect.CreateDash([6f, 3f], 0),
     };
 
     // 道路ペイント (高速・国道・県道・一般)
@@ -189,7 +186,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         // 3. 行政境界線 (AdmBdry)
         using (SKPaint admBdry = StrokeOf(this.admBdryPaint, 1.0f / tileScale))
         {
-            RenderLayerLines(canvas, tile.GetLayer("AdmBdry"), admBdry, cancellationToken, AdmBdryDash);
+            RenderLayerLines(canvas, tile.GetLayer("AdmBdry"), admBdry, cancellationToken);
         }
 
         // 4. 鉄道 (RailCL)
@@ -559,7 +556,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         }
     }
 
-    private static void RenderLayerLines(SKCanvas canvas, VectorTileLayer? layer, SKPaint strokePaint, CancellationToken cancellationToken, (float On, float Off)? dash = null)
+    private static void RenderLayerLines(SKCanvas canvas, VectorTileLayer? layer, SKPaint strokePaint, CancellationToken cancellationToken)
     {
         if (layer is null)
         {
@@ -569,25 +566,18 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         for (int i = 0; i < layer.Features.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RenderFeatureLine(canvas, layer.Features[i], strokePaint, dash);
+            RenderFeatureLine(canvas, layer.Features[i], strokePaint);
         }
     }
 
-    private static void RenderFeatureLine(SKCanvas canvas, VectorTileFeature feature, SKPaint strokePaint, (float On, float Off)? dash = null)
+    private static void RenderFeatureLine(SKCanvas canvas, VectorTileFeature feature, SKPaint strokePaint)
     {
         if (feature.GeometryType != VectorGeometryType.LineString)
         {
             return;
         }
 
-        if (dash is { } pattern)
-        {
-            OpenMapTilesStyle.DrawDashedFeatureLines(canvas, feature, strokePaint, pattern.On, pattern.Off);
-        }
-        else
-        {
-            OpenMapTilesStyle.DrawFeatureLines(canvas, feature, strokePaint);
-        }
+        OpenMapTilesStyle.DrawFeatureLines(canvas, feature, strokePaint);
     }
 
     /// <inheritdoc />

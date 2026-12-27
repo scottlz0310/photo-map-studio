@@ -534,6 +534,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
                 continue;
             }
 
+            CameraFront front = CameraFront.Of(canvas);
             using var builder = new SKPathBuilder { FillType = SKPathFillType.EvenOdd };
             for (int r = 0; r < feature.GeometryParts.Count; r++)
             {
@@ -543,13 +544,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
                     continue;
                 }
 
-                builder.MoveTo(ring[0].X, ring[0].Y);
-                for (int p = 1; p < ring.Count; p++)
-                {
-                    builder.LineTo(ring[p].X, ring[p].Y);
-                }
-
-                builder.Close();
+                front.AddRing(builder, ring);
             }
 
             using SKPath path = builder.Detach();
@@ -582,24 +577,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
             return;
         }
 
-        using var builder = new SKPathBuilder();
-        for (int part = 0; part < feature.GeometryParts.Count; part++)
-        {
-            IReadOnlyList<VectorPoint> line = feature.GeometryParts[part];
-            if (line.Count < 2)
-            {
-                continue;
-            }
-
-            builder.MoveTo(line[0].X, line[0].Y);
-            for (int p = 1; p < line.Count; p++)
-            {
-                builder.LineTo(line[p].X, line[p].Y);
-            }
-        }
-
-        using SKPath path = builder.Detach();
-        canvas.DrawPath(path, strokePaint);
+        OpenMapTilesStyle.DrawFeatureLines(canvas, feature, strokePaint);
     }
 
     /// <inheritdoc />

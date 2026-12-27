@@ -9,7 +9,7 @@ internal static class PerspectiveSegment
 {
     // 奥行きの下限。0 以下はカメラの後ろで、そのまま割ると反対側へ反転して写る。
     // 画像に写る点の奥行きは、傾きの上限でも 0.3 以上ある（Skia が行列の合成で全体を半分にすることを含む）ので、見える部分は切らない
-    private const float MinDepth = 0.05f;
+    internal const float MinDepth = 0.05f;
 
     /// <summary>
     /// 線分を画面の座標へ変換する。カメラの後ろへ回る部分は、変換する前に切り落とす。全体が後ろにあれば <see langword="false"/>。
@@ -45,7 +45,7 @@ internal static class PerspectiveSegment
         return true;
     }
 
-    private static float Depth(SKMatrix matrix, SKPoint point)
+    internal static float Depth(SKMatrix matrix, SKPoint point)
         => (matrix.Persp0 * point.X) + (matrix.Persp1 * point.Y) + matrix.Persp2;
 
     private static SKPoint Lerp(SKPoint a, SKPoint b, float t) => new(a.X + ((b.X - a.X) * t), a.Y + ((b.Y - a.Y) * t));

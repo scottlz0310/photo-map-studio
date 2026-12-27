@@ -512,7 +512,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
             paint.Color = color;
             if (trees && feature.GetString("class") == "wood")
             {
-                using SKPath outline = BuildPolygonPath(feature);
+                using SKPath outline = BuildPolygonPath(canvas, feature);
                 canvas.DrawPath(outline, paint);
                 OpenMapTilesTreeTexture.Draw(canvas, outline, tileScale);
                 continue;
@@ -551,7 +551,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
     private static void RenderPolygon(SKCanvas canvas, VectorTileFeature feature, SKPaint fillPaint, SKPaint? strokePaint = null)
     {
-        using SKPath path = BuildPolygonPath(feature);
+        using SKPath path = BuildPolygonPath(canvas, feature);
         canvas.DrawPath(path, fillPaint);
         if (strokePaint is not null)
         {
@@ -559,8 +559,9 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
         }
     }
 
-    private static SKPath BuildPolygonPath(VectorTileFeature feature)
+    private static SKPath BuildPolygonPath(SKCanvas canvas, VectorTileFeature feature)
     {
+        CameraFront front = CameraFront.Of(canvas);
         using var builder = new SKPathBuilder { FillType = SKPathFillType.EvenOdd };
         for (int r = 0; r < feature.GeometryParts.Count; r++)
         {
@@ -570,12 +571,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 continue;
             }
 
-            builder.MoveTo(ring[0].X, ring[0].Y);
-            for (int p = 1; p < ring.Count; p++)
-            {
-                builder.LineTo(ring[p].X, ring[p].Y);
-            }
-            builder.Close();
+            front.AddRing(builder, ring);
         }
 
         return builder.Detach();
@@ -595,24 +591,7 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 continue;
             }
 
-            using var builder = new SKPathBuilder();
-            for (int p = 0; p < feature.GeometryParts.Count; p++)
-            {
-                IReadOnlyList<VectorPoint> line = feature.GeometryParts[p];
-                if (line.Count < 2)
-                {
-                    continue;
-                }
-
-                builder.MoveTo(line[0].X, line[0].Y);
-                for (int ptIdx = 1; ptIdx < line.Count; ptIdx++)
-                {
-                    builder.LineTo(line[ptIdx].X, line[ptIdx].Y);
-                }
-            }
-
-            using SKPath path = builder.Detach();
-            canvas.DrawPath(path, paint);
+            DrawFeatureLines(canvas, feature, paint);
         }
     }
 
@@ -996,8 +975,13 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
 
     private static float ZoomScale(int zoom) => (float)Math.Pow(2, (zoom - 16) * 0.75);
 
+    /// <summary>地物の折れ線を描く。傾けた地図では、カメラの後ろへ回る線がほかの線とつながらないようにする（<see cref="CameraFront"/>）。</summary>
     internal static void DrawFeatureLines(SKCanvas canvas, VectorTileFeature feature, SKPaint paint)
     {
+        CameraFront front = CameraFront.Of(canvas);
+
+        // 破線は、切り落とすと位相がずれる。1 本ずつ描けばつながらないので、切らずに分けて描く
+        bool separate = paint.PathEffect is not null && !feature.GeometryParts.All(front.ContainsAll);
         using var builder = new SKPathBuilder();
         for (int p = 0; p < feature.GeometryParts.Count; p++)
         {
@@ -1007,15 +991,22 @@ public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, ID
                 continue;
             }
 
-            builder.MoveTo(line[0].X, line[0].Y);
-            for (int ptIdx = 1; ptIdx < line.Count; ptIdx++)
+            if (separate)
             {
-                builder.LineTo(line[ptIdx].X, line[ptIdx].Y);
+                CameraFront.AddWholeLine(builder, line);
+                using SKPath single = builder.Detach();
+                canvas.DrawPath(single, paint);
+                continue;
             }
+
+            front.AddLine(builder, line);
         }
 
-        using SKPath path = builder.Detach();
-        canvas.DrawPath(path, paint);
+        if (!separate)
+        {
+            using SKPath path = builder.Detach();
+            canvas.DrawPath(path, paint);
+        }
     }
 
     /// <inheritdoc />

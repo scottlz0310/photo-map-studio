@@ -8,13 +8,23 @@ namespace PhotoMapStudio.Rendering;
 /// <summary>
 /// OpenMapTiles / OpenFreeMap スキーマに対応した標準ベクター地図スタイル。
 /// </summary>
-public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, IDisposable
+public sealed class OpenMapTilesStyle : IVectorMapStyle, IMultiPassLineStyle, IBuildingStyle, IDisposable
 {
     /// <inheritdoc />
     public string StyleId => this.profile.StyleId + this.language.StyleIdSuffix;
 
     /// <inheritdoc />
     public SKColor BackgroundColor => new(0xEB, 0xE8, 0xE1);
+
+    // 立体の建物は、1 棟ずつの形が見分けられる大きさになってから描く
+    private const int ExtrudedBuildingMinZoom = 17;
+
+    string IBuildingStyle.BuildingLayerName => "building";
+
+    bool IBuildingStyle.ExtrudesBuildings(int zoom) => zoom >= ExtrudedBuildingMinZoom;
+
+    BuildingColors IBuildingStyle.BuildingColors => new(
+        Roof: new SKColor(0xE8, 0xE2, 0xD8), LitWall: new SKColor(0xD8, 0xD1, 0xC6), ShadedWall: new SKColor(0xBC, 0xB3, 0xA6), Outline: new SKColor(0xB4, 0xAA, 0x9B));
 
     // 面（ポリゴン）用ペイント
     private readonly SKPaint waterPaint = new()

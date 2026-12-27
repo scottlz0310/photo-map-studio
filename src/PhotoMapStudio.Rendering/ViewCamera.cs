@@ -26,7 +26,10 @@ internal sealed class ViewCamera
     /// <param name="pitch">傾き（度。真上から見るときが 0）。0 以上 <see cref="VectorViewRequest.MaxPitch"/> 以下であること。</param>
     /// <param name="width">画像の幅（物理ピクセル）。</param>
     /// <param name="height">画像の高さ（物理ピクセル）。</param>
-    public ViewCamera(double bearing, double pitch, double width, double height)
+    /// <param name="reach">
+    /// 画像に写る地面に、この高さ（物理ピクセル）の建物が画像の下の端から伸びて入る分の地面も含める。0 なら地面だけ。
+    /// </param>
+    public ViewCamera(double bearing, double pitch, double width, double height, double reach = 0)
     {
         // 360 度の倍数は、回転しない場合と画素単位で同じ画像にする
         double normalized = bearing % 360.0;
@@ -36,6 +39,18 @@ internal sealed class ViewCamera
         this.ground = this.IsIdentity
             ? [(0, 0), (width, 0), (width, height), (0, height)]
             : [this.ToGround(0, 0, width, height), this.ToGround(width, 0, width, height), this.ToGround(width, height, width, height), this.ToGround(0, height, width, height)];
+
+        // 傾けると、画像の下の外（手前）に建つ建物の上部が画像に入る。左右と上の外の建物は、外側へ倒れて写るので入らない。
+        // 画像の下端を通る視線は、カメラの高さで 1 点に集まるので、それより低い高さまでで考える
+        reach = Math.Min(reach, height * DistanceFactor * this.pitchCos * 0.95);
+        double lean = reach * (this.pitchSin - (this.pitchCos / (2.0 * DistanceFactor)));
+        if (lean > 0)
+        {
+            double nearY = ((height / 2.0) + lean) / (this.pitchCos + (this.pitchSin / (2.0 * DistanceFactor)));
+            double nearX = width / 2.0 * (1.0 - (((nearY * this.pitchSin) + (reach * this.pitchCos)) / (height * DistanceFactor)));
+            this.ground = [.. this.ground[..3], this.FromView(nearX, nearY, width, height), this.FromView(-nearX, nearY, width, height), this.ground[3]];
+        }
+
         this.GroundLeft = this.ground.Min(static p => p.X);
         this.GroundTop = this.ground.Min(static p => p.Y);
         this.GroundRight = this.ground.Max(static p => p.X);
@@ -115,6 +130,14 @@ internal sealed class ViewCamera
         return true;
     }
 
+    /// <summary>高さのある点の写し方。寸法の単位は、変換する座標に合わせる。</summary>
+    public ViewSpace CreateSpace(double width, double height)
+        => new(this.cos, this.sin, this.pitchCos, this.pitchSin, height * DistanceFactor, width, height);
+
+    // 画像の中心を原点に、向きを合わせた地面の座標（右と手前が正）から、北が上の画像の座標へ戻す
+    private (double X, double Y) FromView(double x, double y, double width, double height)
+        => ((width / 2.0) + (x * this.cos) - (y * this.sin), (height / 2.0) + (x * this.sin) + (y * this.cos));
+
     /// <summary>画像の座標から、地面の位置（北が上の画像の座標）を求める。</summary>
     private (double X, double Y) ToGround(double x, double y, double width, double height)
     {
@@ -123,8 +146,6 @@ internal sealed class ViewCamera
         double scale = 1.0 / (this.pitchCos + (offsetY * this.pitchSin / (height * DistanceFactor)));
         double groundX = offsetX * this.pitchCos * scale;
         double groundY = offsetY * scale;
-        return (
-            (width / 2.0) + (groundX * this.cos) - (groundY * this.sin),
-            (height / 2.0) + (groundX * this.sin) + (groundY * this.cos));
+        return this.FromView(groundX, groundY, width, height);
     }
 }

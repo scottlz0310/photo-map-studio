@@ -13,6 +13,9 @@ namespace PhotoMapStudio.Rendering;
 /// </summary>
 public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
 {
+    // 画像の下の外から伸びて入る建物を探す範囲を決める高さ（m）。国内で最も高いビルの高さで、取得するタイルはほとんど増えない
+    private const double BuildingReachMeters = 330.0;
+
     private readonly IVectorTileSource defaultTileSource;
     private readonly IVectorMapStyle defaultStyle;
     private readonly Func<TileSource?, (IVectorTileSource Source, IVectorMapStyle Style)>? resolver;
@@ -102,7 +105,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         {
             await this.RenderCoreAsync(
                 canvas, request.CenterLatitude, request.CenterLongitude, request.Zoom, request.PixelRatio,
-                new ViewCamera(request.Bearing, request.Pitch, request.PixelWidth, request.PixelHeight), request.PixelWidth, request.PixelHeight,
+                request.Bearing, request.Pitch, request.ExtrudeBuildings, request.PixelWidth, request.PixelHeight,
                 request.Session, request.TileSource, context,
                 request.BandCount > 1 || request.ParallelLabels ? new ParallelDraw(bitmap, request.BandCount, request.ParallelLabels) : null,
                 cancellationToken).ConfigureAwait(false);
@@ -153,7 +156,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private async Task RenderCoreAsync(SKCanvas canvas, double latitude, double longitude, double zoom, double pixelRatio, ViewCamera camera, int width, int height,
+    private async Task RenderCoreAsync(SKCanvas canvas, double latitude, double longitude, double zoom, double pixelRatio, double bearing, double pitch, bool extrudeBuildings, int width, int height,
         TileFetchSession? session, TileSource? tileSource, VectorMapRenderContext renderContext,
         ParallelDraw? parallel, CancellationToken cancellationToken)
     {
@@ -180,6 +183,11 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         int maxTiles = 1 << tileZoom;
         double logicalWidth = width / pixelRatio;
         double logicalHeight = height / pixelRatio;
+
+        // 立体の建物を描くか。描くときは、画像の下の外から伸びて入る建物の分も、写る地面に含める
+        IBuildingStyle? buildingStyle = extrudeBuildings && pitch > 0 && activeStyle is IBuildingStyle candidate && candidate.ExtrudesBuildings(styleZoom) ? candidate : null;
+        double pixelsPerMeter = MercatorProjection.PixelsPerMeter(latitude, zoom);
+        var camera = new ViewCamera(bearing, pitch, width, height, buildingStyle is null ? 0 : BuildingReachMeters * pixelsPerMeter);
 
         // 2. 世界ピクセル座標系（物理ピクセル）での表示範囲計算
         (double centerWorldX, double centerWorldY) = MercatorProjection.ToWorldPixel(latitude, longitude, zoom);
@@ -311,9 +319,18 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
 
         // 5. SkiaSharp によるキャンバス描画。面と線はキャンバスを回転・傾斜させ、注記は位置だけを変換して文字の向きを保つ
         SKMatrix viewMatrix = camera.CreateMatrix(logicalWidth, logicalHeight);
+        var viewport = new SKRect(0, 0, (float)logicalWidth, (float)logicalHeight);
+        BuildingScene? buildings = buildingStyle is null
+            ? null
+            : BuildingScene.Create(
+                from item in loadedTiles
+                let layer = item.tile.GetLayer(buildingStyle.BuildingLayerName)
+                where layer is not null
+                select (layer, item.scale, item.dx, item.dy),
+                camera.CreateSpace(logicalWidth, logicalHeight), pixelsPerMeter / pixelRatio, viewport, buildingStyle.BuildingColors, cancellationToken);
         if (parallel is not null)
         {
-            await DrawParallelAsync(parallel, canvas, loadedTiles, activeStyle, styleZoom, (float)pixelRatio, viewMatrix, cancellationToken).ConfigureAwait(false);
+            await DrawParallelAsync(parallel, canvas, loadedTiles, activeStyle, styleZoom, (float)pixelRatio, viewMatrix, buildings, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return;
         }
@@ -322,7 +339,6 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         canvas.Clear(activeStyle.BackgroundColor);
         canvas.Scale((float)pixelRatio);
 
-        var viewport = new SKRect(0, 0, (float)logicalWidth, (float)logicalHeight);
         var collisionGrid = new LabelCollisionGrid();
 
         canvas.Save();
@@ -345,6 +361,9 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         // パス 2: 全タイルの線（道路・鉄道・ライン）
         RenderTileLines(canvas, activeStyle, loadedTiles, styleZoom, (float)pixelRatio, viewMatrix, bandTop: 0, cancellationToken);
         canvas.Restore();
+
+        // 立体の建物は、道路や線路を隠し、注記には隠される
+        buildings?.Draw(canvas, cancellationToken);
 
         // パス 3a: 全タイルのシンボル（経路番号の盾など）。注記より優先して配置する
         for (int i = 0; i < loadedTiles.Count; i++)
@@ -522,6 +541,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         int styleZoom,
         float pixelRatio,
         SKMatrix viewMatrix,
+        BuildingScene? buildings,
         CancellationToken cancellationToken)
     {
         SKBitmap bitmap = parallel.Bitmap;
@@ -579,7 +599,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                     CancellationToken.None);
             }
 
-            await DrawBandsAsync(bitmap, tiles, style, styleZoom, pixelRatio, viewMatrix, Math.Min(parallel.BandCount, height), cancellationToken).ConfigureAwait(false);
+            await DrawBandsAsync(bitmap, tiles, style, styleZoom, pixelRatio, viewMatrix, buildings, Math.Min(parallel.BandCount, height), cancellationToken).ConfigureAwait(false);
 
             if (labelTask is null)
             {
@@ -618,6 +638,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         int styleZoom,
         float pixelRatio,
         SKMatrix viewMatrix,
+        BuildingScene? buildings,
         int bandCount,
         CancellationToken cancellationToken)
     {
@@ -646,6 +667,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             // 帯の位置は物理ピクセルの行。先に帯の位置へ移動してから、論理ピクセルへ拡大する
             bandCanvas.Translate(0, -top);
             bandCanvas.Scale(pixelRatio);
+            bandCanvas.Save();
             bandCanvas.Concat(in viewMatrix);
 
             // 面 → 線の順に、全タイルを描く（逐次の描画と同じ）
@@ -660,6 +682,8 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             }
 
             RenderTileLines(bandCanvas, style, tiles, styleZoom, pixelRatio, viewMatrix, top, cancellationToken);
+            bandCanvas.Restore();
+            buildings?.Draw(bandCanvas, cancellationToken);
         }
 
         try

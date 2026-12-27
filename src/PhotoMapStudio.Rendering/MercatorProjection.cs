@@ -9,6 +9,9 @@ internal static class MercatorProjection
     /// <summary>タイル 1 辺のピクセル数。</summary>
     public const int TileSize = 256;
 
+    // 赤道の全周（WGS84 の長半径から）
+    private const double EquatorMeters = 2 * Math.PI * 6378137.0;
+
     /// <summary>
     /// 緯度経度を、指定ズーム（連続値）のワールドピクセル座標へ変換する。
     /// </summary>
@@ -23,4 +26,8 @@ internal static class MercatorProjection
 
         return (x * TileSize, y * TileSize);
     }
+
+    /// <summary>指定した緯度での、地上の 1 m のワールドピクセル座標での長さ。</summary>
+    public static double PixelsPerMeter(double latitude, double zoom)
+        => TileSize * Math.Pow(2.0, zoom) / (EquatorMeters * Math.Cos(latitude * Math.PI / 180.0));
 }

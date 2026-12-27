@@ -8,6 +8,7 @@
 
 ### Added
 
+- `PhotoMapStudio.Rendering` の `VectorViewRequest` に、建物を高さのある立体として描く `ExtrudeBuildings` を追加した（PhotoGeoExplorer #502）。`OpenMapTilesStyle` で、`Pitch` が 0 より大きく、論理ズームが 17 以上のときに効く。建物は道路や線路の上、地名・施設名・記号の下に描く。高さは配信データの値で、値のない建物は 5 m とする。画像の下の外から伸びて入る高い建物のために、取得するタイルがわずかに増えることがある。既定は無効で、指定しない場合の出力は変わらない。
 - `PhotoMapStudio.Rendering` の `VectorViewRequest` に、地図を見下ろす傾き `Pitch`（度。真上が 0、最大 60）を追加した（PhotoGeoExplorer #502）。画像の中心の位置と縮尺は変わらず、上ほど遠く、下ほど近く写る。地名・施設名・記号はまっすぐ、同じ大きさのまま描く。取得するタイルは、画像に写る地面と重なるものだけにする。範囲の外の値は `ArgumentOutOfRangeException` になる。指定しない場合（0）の出力は変わらない。
 - `PhotoMapStudio.Rendering` の `VectorViewRequest` に、画像の上にする方位 `Bearing`（度。北が 0、東が 90）を追加した（PhotoGeoExplorer #475）。地図は画像の中心を軸に回り、地名・施設名・記号はまっすぐのまま、道路名は道路に沿って読める向きに描く。取得するタイルは、回転した画像の範囲と重なるものだけにする。有限でない値は `ArgumentOutOfRangeException` になる。指定しない場合（0）の出力は変わらない。
 - 共有 lint（`scottlz0310/.github` の `workflow-lint` と `data-lint`）を、commit 時（lefthook）と CI に導入した。ワークフローの構文と意味、JSON / YAML の構文を検査する。

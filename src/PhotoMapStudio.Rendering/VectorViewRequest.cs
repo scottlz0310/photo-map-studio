@@ -65,6 +65,16 @@ public sealed record VectorViewRequest(double CenterLatitude, double CenterLongi
     /// </remarks>
     public double Pitch { get; init; }
 
+    /// <summary>
+    /// 傾けた地図（<see cref="Pitch"/> が 0 より大きい）で、建物を高さのある立体として描く。既定は <see langword="false"/>。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="OpenMapTilesStyle"/> が、論理ズーム（<see cref="PixelRatio"/> を除いたズーム）17 以上で対応する。それ以外では、指定しても画像は変わらない。
+    /// 建物は道路や線路の上、地名・施設名・記号の下に描く。高さは配信データの値で、値のない建物は 5 m とする。
+    /// 画像の下の外に建つ高い建物も写るため、取得するタイルがわずかに増えることがある。
+    /// </remarks>
+    public bool ExtrudeBuildings { get; init; }
+
     /// <summary>描画対象のタイル配信元。リゾルバーを持つレンダラーが、配信元に応じて取得元とスタイルを選ぶ。</summary>
     public TileSource? TileSource { get; init; }
 

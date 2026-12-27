@@ -125,6 +125,76 @@ internal static class MvtTestTile
         return stream.ToArray();
     }
 
+    /// <summary>
+    /// <c>building</c> レイヤーに、1 つの輪と高さ（m）を持つ建物を並べたタイルを作る（extent 4096 の座標。輪は時計回り）。
+    /// </summary>
+    public static byte[] CreateBuildings(params (long Bottom, long Top, (int X, int Y)[] Ring)[] buildings) => CreateBuildings(4096, buildings);
+
+    /// <summary>レイヤーの extent を指定して、建物を並べたタイルを作る。</summary>
+    public static byte[] CreateBuildings(uint extent, params (long Bottom, long Top, (int X, int Y)[] Ring)[] buildings)
+    {
+        using var layer = new MemoryStream();
+        WriteTag(layer, 1, 2);
+        WriteString(layer, "building");
+        for (int f = 0; f < buildings.Length; f++)
+        {
+            (int X, int Y)[] ring = buildings[f].Ring;
+            using var geometry = new MemoryStream();
+            WriteVarint(geometry, (1 << 3) | 1); // MoveTo 1
+            WriteVarint(geometry, EncodeZigzag32(ring[0].X));
+            WriteVarint(geometry, EncodeZigzag32(ring[0].Y));
+            WriteVarint(geometry, (uint)(((ring.Length - 1) << 3) | 2)); // LineTo n-1
+            for (int i = 1; i < ring.Length; i++)
+            {
+                WriteVarint(geometry, EncodeZigzag32(ring[i].X - ring[i - 1].X));
+                WriteVarint(geometry, EncodeZigzag32(ring[i].Y - ring[i - 1].Y));
+            }
+
+            WriteVarint(geometry, (1 << 3) | 7); // ClosePath 1
+
+            // tags = [key 0 (render_min_height), value 2f, key 1 (render_height), value 2f + 1]
+            using var tags = new MemoryStream();
+            foreach (int tag in (int[])[0, f * 2, 1, (f * 2) + 1])
+            {
+                WriteVarint(tags, (ulong)tag);
+            }
+
+            using var feature = new MemoryStream();
+            WriteTag(feature, 2, 2);
+            WriteBytes(feature, tags.ToArray());
+            WriteTag(feature, 3, 0);
+            WriteVarint(feature, 3); // Polygon
+            WriteTag(feature, 4, 2);
+            WriteBytes(feature, geometry.ToArray());
+            WriteTag(layer, 2, 2);
+            WriteBytes(layer, feature.ToArray());
+        }
+
+        foreach (string key in (string[])["render_min_height", "render_height"])
+        {
+            WriteTag(layer, 3, 2);
+            WriteString(layer, key);
+        }
+
+        // Value.int_value = field 4
+        foreach (long meters in buildings.SelectMany(static b => (long[])[b.Bottom, b.Top]))
+        {
+            using var value = new MemoryStream();
+            WriteTag(value, 4, 0);
+            WriteVarint(value, (ulong)meters);
+            WriteTag(layer, 4, 2);
+            WriteBytes(layer, value.ToArray());
+        }
+
+        WriteTag(layer, 5, 0);
+        WriteVarint(layer, extent);
+
+        using var stream = new MemoryStream();
+        WriteTag(stream, 3, 2);
+        WriteBytes(stream, layer.ToArray());
+        return stream.ToArray();
+    }
+
     private static void WriteTag(Stream stream, int fieldNumber, int wireType)
     {
         WriteVarint(stream, (uint)((fieldNumber << 3) | wireType));

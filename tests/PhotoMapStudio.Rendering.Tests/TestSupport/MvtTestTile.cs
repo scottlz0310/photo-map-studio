@@ -128,7 +128,10 @@ internal static class MvtTestTile
     /// <summary>
     /// <c>building</c> レイヤーに、1 つの輪と高さ（m）を持つ建物を並べたタイルを作る（extent 4096 の座標。輪は時計回り）。
     /// </summary>
-    public static byte[] CreateBuildings(params (long Bottom, long Top, (int X, int Y)[] Ring)[] buildings)
+    public static byte[] CreateBuildings(params (long Bottom, long Top, (int X, int Y)[] Ring)[] buildings) => CreateBuildings(4096, buildings);
+
+    /// <summary>レイヤーの extent を指定して、建物を並べたタイルを作る。</summary>
+    public static byte[] CreateBuildings(uint extent, params (long Bottom, long Top, (int X, int Y)[] Ring)[] buildings)
     {
         using var layer = new MemoryStream();
         WriteTag(layer, 1, 2);
@@ -184,7 +187,7 @@ internal static class MvtTestTile
         }
 
         WriteTag(layer, 5, 0);
-        WriteVarint(layer, 4096);
+        WriteVarint(layer, extent);
 
         using var stream = new MemoryStream();
         WriteTag(stream, 3, 2);

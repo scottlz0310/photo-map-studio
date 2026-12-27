@@ -90,6 +90,21 @@ public class VectorViewBuildingTests
     }
 
     [Theory]
+    [InlineData(2048u)]
+    [InlineData(8192u)]
+    public async Task 先頭のレイヤーと建物のレイヤーの座標の細かさが違っても同じ位置に写る(uint extent)
+    {
+        int Scale(int value) => (int)(value * extent / 4096);
+        byte[] scaled = MvtTestTile.CreateBuildings(extent, (0, 60, Box(Scale(1948), Scale(1948), Scale(2148), Scale(2148))));
+        using SKBitmap expected = await RenderAsync(MvtTestTile.Combine(MvtTestTile.CreateWater(), CenterBuilding), 45, 30);
+        using SKBitmap actual = await RenderAsync(MvtTestTile.Combine(MvtTestTile.CreateWater(), scaled), 45, 30);
+
+        (double x, double y) = Project(0, 0, 60 * PixelsPerMeter(17), 45, 30);
+        Assert.Equal(Roof, Pixel(actual, x, y));
+        Assert.Equal(expected.Pixels.Count(static p => p == Roof), actual.Pixels.Count(static p => p == Roof), 20.0);
+    }
+
+    [Theory]
     [InlineData(0.0)]
     [InlineData(20.0)]
     [InlineData(-90.0)]

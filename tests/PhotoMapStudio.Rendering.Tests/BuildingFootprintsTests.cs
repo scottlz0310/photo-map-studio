@@ -99,6 +99,65 @@ public class BuildingFootprintsTests
         Assert.Equal([(0.0, 20.0), (0.0, 30.0), (0.0, 40.0), (50.0, 60.0)], footprints.Select(f => (f.Bottom, f.Top)));
     }
 
+    [Fact]
+    public void 中庭を覆う低い建物は元の高さで残す()
+    {
+        IReadOnlyList<BuildingFootprint> footprints = Create(
+            Building(30, 0, Box(40, 40, 360, 360), Hole(170, 170, 230, 230)),
+            Building(20, 0, Box(100, 100, 300, 300)));
+
+        Assert.Equal([(0.0, 20.0), (0.0, 30.0)], footprints.Select(f => (f.Bottom, f.Top)));
+    }
+
+    [Fact]
+    public void 外形が同じで中庭だけが違う建物は中庭のないほうを残す()
+    {
+        IReadOnlyList<BuildingFootprint> footprints = Create(
+            Building(20, 0, Box(0, 0, 300, 300), Hole(100, 100, 200, 200)),
+            Building(20, 0, Box(0, 0, 300, 300)));
+
+        // 中庭のある方は、もう一方に覆われる
+        Assert.Single(Assert.Single(footprints).Rings);
+    }
+
+    [Fact]
+    public void 中庭の形も同じ重複は一方だけを残す()
+        => Assert.Equal(2, Assert.Single(Create(
+            Building(20, 0, Box(0, 0, 300, 300), Hole(100, 100, 200, 200)),
+            Building(20, 0, Box(0, 0, 300, 300), Hole(100, 100, 200, 200)))).Rings.Length);
+
+    [Fact]
+    public void 中庭にちょうどはまる建物は元の高さで残す()
+    {
+        IReadOnlyList<BuildingFootprint> footprints = Create(
+            Building(30, 0, Box(0, 0, 300, 300), Hole(100, 100, 200, 200)),
+            Building(20, 0, Box(100, 100, 200, 200)));
+
+        Assert.Equal([(0.0, 20.0), (0.0, 30.0)], footprints.Select(f => (f.Bottom, f.Top)));
+    }
+
+    [Fact]
+    public void 細長い中庭の一部をまたぐ建物は元の高さで残す()
+    {
+        // 中庭の頂点と辺の中点は、どれも中の建物の外にある
+        IReadOnlyList<BuildingFootprint> footprints = Create(
+            Building(30, 0, Box(0, 0, 400, 1100), Hole(100, 100, 130, 1000)),
+            Building(20, 0, Box(50, 150, 350, 250)));
+
+        Assert.Equal([(0.0, 20.0), (0.0, 30.0)], footprints.Select(f => (f.Bottom, f.Top)));
+    }
+
+    [Fact]
+    public void 細いへこみをまたぐ建物は元の高さで残す()
+    {
+        // へこみ（x が 100〜130）は、中の建物を突き抜ける。中の建物の頂点と辺の中点は、どれも外側の建物の上にある
+        IReadOnlyList<BuildingFootprint> footprints = Create(
+            Building(30, 0, new VectorPoint[] { new(0, 0), new(100, 0), new(100, 300), new(130, 300), new(130, 0), new(400, 0), new(400, 400), new(0, 400) }),
+            Building(20, 0, Box(50, 50, 350, 250)));
+
+        Assert.Equal([(0.0, 20.0), (0.0, 30.0)], footprints.Select(f => (f.Bottom, f.Top)));
+    }
+
     private static VectorTileFeature Building(long top, long bottom, params VectorPoint[][] rings)
         => Feature(new Dictionary<string, object> { ["render_height"] = top, ["render_min_height"] = bottom }, rings);
 

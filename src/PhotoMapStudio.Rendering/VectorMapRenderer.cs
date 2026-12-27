@@ -326,7 +326,8 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 from item in loadedTiles
                 let layer = item.tile.GetLayer(buildingStyle.BuildingLayerName)
                 where layer is not null
-                select (layer, item.scale, item.dx, item.dy),
+                // 座標の細かさ（extent）はレイヤーごとに決まる。item.scale は、先頭のレイヤーのもの
+                select (layer, (float)(MercatorProjection.TileSize * scaleRatio / layer.Extent / pixelRatio), item.dx, item.dy),
                 camera.CreateSpace(logicalWidth, logicalHeight), pixelsPerMeter / pixelRatio, viewport, buildingStyle.BuildingColors, cancellationToken);
         if (parallel is not null)
         {

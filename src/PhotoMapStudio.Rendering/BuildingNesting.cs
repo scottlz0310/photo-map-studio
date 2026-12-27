@@ -70,27 +70,110 @@ internal static class BuildingNesting
         return result;
     }
 
-    // 頂点と辺の中点がすべて中にあるか（へこみや穴をまたぐ建物は、収まっていない）
+    // inner の底面の全体が、outer の底面に覆われるか。
+    // outer の境界（外周・中庭・へこみ）が inner の内部を通らなければ、inner の内部は全体が outer の中か外にあるので、1 点で決まる
     private static bool Contains(BuildingFootprint outer, BuildingFootprint inner)
+        => !Array.Exists(outer.Rings, ring => PassesThrough(ring, inner))
+            && FindInteriorPoint(inner) is (double x, double y)
+            && Locate(outer, x, y) != Location.Outside;
+
+    // 辺を、建物の境界と交わる位置で区切ると、各区間は全体が建物の中か外にある。区間の中点で調べる
+    private static bool PassesThrough(VectorPoint[] ring, BuildingFootprint footprint)
     {
-        VectorPoint[] ring = inner.Rings[0];
+        var cuts = new List<double>();
         for (int i = 0; i < ring.Length; i++)
         {
             VectorPoint a = ring[i];
             VectorPoint b = ring[(i + 1) % ring.Length];
-            if (!IsInside(outer, a.X, a.Y) || !IsInside(outer, (a.X + b.X) / 2.0, (a.Y + b.Y) / 2.0))
+            cuts.Clear();
+            cuts.Add(0);
+            cuts.Add(1);
+            AddCrossings(footprint, a, b, cuts);
+            cuts.Sort();
+            for (int k = 1; k < cuts.Count; k++)
             {
-                return false;
+                double t = (cuts[k - 1] + cuts[k]) / 2.0;
+                if (Locate(footprint, a.X + ((b.X - a.X) * t), a.Y + ((b.Y - a.Y) * t)) == Location.Inside)
+                {
+                    return true;
+                }
             }
         }
 
-        return true;
+        return false;
     }
 
-    private static bool IsInside(BuildingFootprint outer, double x, double y)
+    private static void AddCrossings(BuildingFootprint footprint, VectorPoint a, VectorPoint b, List<double> cuts)
+    {
+        double edgeX = b.X - a.X;
+        double edgeY = b.Y - a.Y;
+        foreach (VectorPoint[] ring in footprint.Rings)
+        {
+            for (int i = 0; i < ring.Length; i++)
+            {
+                VectorPoint p = ring[i];
+                VectorPoint q = ring[(i + 1) % ring.Length];
+                double wallX = q.X - p.X;
+                double wallY = q.Y - p.Y;
+                double cross = (edgeX * wallY) - (edgeY * wallX);
+                if (cross == 0)
+                {
+                    continue;
+                }
+
+                double t = (((p.X - a.X) * wallY) - ((p.Y - a.Y) * wallX)) / cross;
+                double u = (((p.X - a.X) * edgeY) - ((p.Y - a.Y) * edgeX)) / cross;
+                if (t > 0 && t < 1 && u >= 0 && u <= 1)
+                {
+                    cuts.Add(t);
+                }
+            }
+        }
+    }
+
+    // 頂点の間の高さごとに横線を引き、建物の中を通る最も長い区間の中点を返す（境界から離れた点を選ぶ）
+    private static (double X, double Y)? FindInteriorPoint(BuildingFootprint footprint)
+    {
+        double[] levels = [.. footprint.Rings.SelectMany(static ring => ring).Select(static point => (double)point.Y).Distinct().Order()];
+        (double X, double Y)? best = null;
+        double longest = 0;
+        var crossings = new List<double>();
+        for (int k = 1; k < levels.Length; k++)
+        {
+            double y = (levels[k - 1] + levels[k]) / 2.0;
+            crossings.Clear();
+            foreach (VectorPoint[] ring in footprint.Rings)
+            {
+                for (int i = 0; i < ring.Length; i++)
+                {
+                    VectorPoint a = ring[i];
+                    VectorPoint b = ring[(i + 1) % ring.Length];
+                    if ((a.Y > y) != (b.Y > y))
+                    {
+                        crossings.Add(a.X + ((b.X - a.X) * (y - a.Y) / (b.Y - a.Y)));
+                    }
+                }
+            }
+
+            crossings.Sort();
+            for (int i = 1; i < crossings.Count; i += 2)
+            {
+                double length = crossings[i] - crossings[i - 1];
+                if (length > longest)
+                {
+                    longest = length;
+                    best = ((crossings[i - 1] + crossings[i]) / 2.0, y);
+                }
+            }
+        }
+
+        return best;
+    }
+
+    private static Location Locate(BuildingFootprint footprint, double x, double y)
     {
         bool inside = false;
-        foreach (VectorPoint[] ring in outer.Rings)
+        foreach (VectorPoint[] ring in footprint.Rings)
         {
             for (int i = 0; i < ring.Length; i++)
             {
@@ -104,7 +187,7 @@ internal static class BuildingNesting
                 double offsetY = y - (a.Y + (edgeY * t));
                 if ((offsetX * offsetX) + (offsetY * offsetY) <= Contact * Contact)
                 {
-                    return true;
+                    return Location.Boundary;
                 }
 
                 if ((a.Y > y) != (b.Y > y) && x < (edgeX * (y - a.Y) / edgeY) + a.X)
@@ -114,7 +197,14 @@ internal static class BuildingNesting
             }
         }
 
-        return inside;
+        return inside ? Location.Inside : Location.Outside;
+    }
+
+    private enum Location
+    {
+        Outside,
+        Boundary,
+        Inside,
     }
 
     private sealed class Entry(BuildingFootprint footprint)

@@ -92,13 +92,16 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         IsAntialias = true,
     };
 
+    // 行政境界の破線（タイル座標）
+    private static readonly (float On, float Off) AdmBdryDash = (6f, 3f);
+
     private readonly SKPaint admBdryPaint = new()
     {
         Color = new SKColor(0x9E, 0x9E, 0x9E), // #9E9E9E (行政境界)
         Style = SKPaintStyle.Stroke,
         StrokeWidth = 1.0f,
         IsAntialias = true,
-        PathEffect = SKPathEffect.CreateDash([6f, 3f], 0),
+        PathEffect = SKPathEffect.CreateDash([AdmBdryDash.On, AdmBdryDash.Off], 0),
     };
 
     // 道路ペイント (高速・国道・県道・一般)
@@ -186,7 +189,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         // 3. 行政境界線 (AdmBdry)
         using (SKPaint admBdry = StrokeOf(this.admBdryPaint, 1.0f / tileScale))
         {
-            RenderLayerLines(canvas, tile.GetLayer("AdmBdry"), admBdry, cancellationToken);
+            RenderLayerLines(canvas, tile.GetLayer("AdmBdry"), admBdry, cancellationToken, AdmBdryDash);
         }
 
         // 4. 鉄道 (RailCL)
@@ -534,6 +537,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
                 continue;
             }
 
+            CameraFront front = CameraFront.Of(canvas);
             using var builder = new SKPathBuilder { FillType = SKPathFillType.EvenOdd };
             for (int r = 0; r < feature.GeometryParts.Count; r++)
             {
@@ -543,13 +547,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
                     continue;
                 }
 
-                builder.MoveTo(ring[0].X, ring[0].Y);
-                for (int p = 1; p < ring.Count; p++)
-                {
-                    builder.LineTo(ring[p].X, ring[p].Y);
-                }
-
-                builder.Close();
+                front.AddRing(builder, ring);
             }
 
             using SKPath path = builder.Detach();
@@ -561,7 +559,7 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         }
     }
 
-    private static void RenderLayerLines(SKCanvas canvas, VectorTileLayer? layer, SKPaint strokePaint, CancellationToken cancellationToken)
+    private static void RenderLayerLines(SKCanvas canvas, VectorTileLayer? layer, SKPaint strokePaint, CancellationToken cancellationToken, (float On, float Off)? dash = null)
     {
         if (layer is null)
         {
@@ -571,35 +569,25 @@ public sealed class GsiVectorStyle : IVectorMapStyle, IDisposable
         for (int i = 0; i < layer.Features.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RenderFeatureLine(canvas, layer.Features[i], strokePaint);
+            RenderFeatureLine(canvas, layer.Features[i], strokePaint, dash);
         }
     }
 
-    private static void RenderFeatureLine(SKCanvas canvas, VectorTileFeature feature, SKPaint strokePaint)
+    private static void RenderFeatureLine(SKCanvas canvas, VectorTileFeature feature, SKPaint strokePaint, (float On, float Off)? dash = null)
     {
         if (feature.GeometryType != VectorGeometryType.LineString)
         {
             return;
         }
 
-        using var builder = new SKPathBuilder();
-        for (int part = 0; part < feature.GeometryParts.Count; part++)
+        if (dash is { } pattern)
         {
-            IReadOnlyList<VectorPoint> line = feature.GeometryParts[part];
-            if (line.Count < 2)
-            {
-                continue;
-            }
-
-            builder.MoveTo(line[0].X, line[0].Y);
-            for (int p = 1; p < line.Count; p++)
-            {
-                builder.LineTo(line[p].X, line[p].Y);
-            }
+            OpenMapTilesStyle.DrawDashedFeatureLines(canvas, feature, strokePaint, pattern.On, pattern.Off);
         }
-
-        using SKPath path = builder.Detach();
-        canvas.DrawPath(path, strokePaint);
+        else
+        {
+            OpenMapTilesStyle.DrawFeatureLines(canvas, feature, strokePaint);
+        }
     }
 
     /// <inheritdoc />

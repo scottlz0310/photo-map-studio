@@ -57,6 +57,7 @@ internal sealed class OpenMapTilesTreeTexture
 
         var canopies = new SKPoint[count];
         var trunks = new SKPoint[count * 2];
+        CameraFront front = CameraFront.Of(canvas);
         int n = 0;
         for (int row = firstRow; row <= lastRow; row++)
         {
@@ -66,6 +67,12 @@ internal sealed class OpenMapTilesTreeTexture
                 {
                     float cx = (column * period) + (x / tileScale);
                     float cy = (row * period) + (y / tileScale);
+                    // 傾けた地図では、範囲の矩形の隅がカメラの後ろへ回ることがある
+                    if (!front.Contains(new SKPoint(cx, cy)))
+                    {
+                        continue;
+                    }
+
                     canopies[n] = new SKPoint(cx, cy);
                     trunks[2 * n] = new SKPoint(cx, cy + (CanopyRadius / tileScale));
                     trunks[(2 * n) + 1] = new SKPoint(cx, cy + ((CanopyRadius + TrunkLength) / tileScale));
@@ -81,8 +88,8 @@ internal sealed class OpenMapTilesTreeTexture
         try
         {
             canvas.ClipPath(polygon, SKClipOperation.Intersect, false);
-            canvas.DrawPoints(SKPointMode.Lines, trunks, trunkPaint);
-            canvas.DrawPoints(SKPointMode.Points, canopies, canopyPaint);
+            canvas.DrawPoints(SKPointMode.Lines, trunks[..(2 * n)], trunkPaint);
+            canvas.DrawPoints(SKPointMode.Points, canopies[..n], canopyPaint);
         }
         finally
         {

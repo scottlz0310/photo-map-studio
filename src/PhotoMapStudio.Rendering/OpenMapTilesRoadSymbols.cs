@@ -284,13 +284,12 @@ internal static class OpenMapTilesRoadSymbols
             List<SKPoint>? run = null;
             float runLength = 0f;
             bool endedAtVertex = false;
-            SKPoint previous = tileToCanvasMatrix.MapPoint(new SKPoint(line[0].X, line[0].Y));
 
             for (int i = 1; i < line.Count; i++)
             {
-                SKPoint current = tileToCanvasMatrix.MapPoint(new SKPoint(line[i].X, line[i].Y));
 
-                if (!TryClipSegment(previous, current, clip, out float t0, out float t1))
+                if (!PerspectiveSegment.TryMap(tileToCanvasMatrix, line[i - 1], line[i], out SKPoint previous, out SKPoint current)
+                    || !TryClipSegment(previous, current, clip, out float t0, out float t1))
                 {
                     Close(ref run, ref runLength);
                 }
@@ -315,8 +314,6 @@ internal static class OpenMapTilesRoadSymbols
                         Close(ref run, ref runLength);
                     }
                 }
-
-                previous = current;
             }
 
             Close(ref run, ref runLength);

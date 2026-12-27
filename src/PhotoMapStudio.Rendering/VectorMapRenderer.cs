@@ -88,12 +88,21 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             throw new ArgumentOutOfRangeException(nameof(request), request.Bearing, "Bearing は有限値で指定してください。");
         }
 
+        if (!(request.Pitch >= 0 && request.Pitch <= VectorViewRequest.MaxPitch))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.Pitch,
+                string.Create(CultureInfo.InvariantCulture, $"Pitch は 0 以上 {VectorViewRequest.MaxPitch} 以下で指定してください。"));
+        }
+
         var context = new VectorMapRenderContext(request.AllowIncompleteMaps);
         using var bitmap = new SKBitmap(request.PixelWidth, request.PixelHeight, request.ColorType ?? SKImageInfo.PlatformColorType, SKAlphaType.Premul);
         using (var canvas = new SKCanvas(bitmap))
         {
             await this.RenderCoreAsync(
-                canvas, request.CenterLatitude, request.CenterLongitude, request.Zoom, request.PixelRatio, new ViewRotation(request.Bearing), request.PixelWidth, request.PixelHeight,
+                canvas, request.CenterLatitude, request.CenterLongitude, request.Zoom, request.PixelRatio,
+                new ViewCamera(request.Bearing, request.Pitch, request.PixelWidth, request.PixelHeight), request.PixelWidth, request.PixelHeight,
                 request.Session, request.TileSource, context,
                 request.BandCount > 1 || request.ParallelLabels ? new ParallelDraw(bitmap, request.BandCount, request.ParallelLabels) : null,
                 cancellationToken).ConfigureAwait(false);
@@ -144,7 +153,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private async Task RenderCoreAsync(SKCanvas canvas, double latitude, double longitude, double zoom, double pixelRatio, ViewRotation rotation, int width, int height,
+    private async Task RenderCoreAsync(SKCanvas canvas, double latitude, double longitude, double zoom, double pixelRatio, ViewCamera camera, int width, int height,
         TileFetchSession? session, TileSource? tileSource, VectorMapRenderContext renderContext,
         ParallelDraw? parallel, CancellationToken cancellationToken)
     {
@@ -176,20 +185,15 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
         (double centerWorldX, double centerWorldY) = MercatorProjection.ToWorldPixel(latitude, longitude, zoom);
         double left = centerWorldX - (width / 2.0);
         double top = centerWorldY - (height / 2.0);
-        double right = left + width;
-        double bottom = top + height;
 
         // 3. 必要なタイルの座標範囲計算
-        // 回転した画像が覆う範囲は、画像より広い（回転しなければ画像と同じ）。
-        // 回転するときは、線の切り抜きの丸め（最大 0.5 画素）で画像に入るタイルも候補に入れ、必要なものだけを IsNeeded で選ぶ
-        (double coverageWidth, double coverageHeight) = rotation.GetCoverage(width, height);
-        double rounding = rotation.IsIdentity ? 0.0 : 0.5;
-        double marginX = ((coverageWidth - width) / 2.0) + rounding;
-        double marginY = ((coverageHeight - height) / 2.0) + rounding;
-        double tileLeft = (left - marginX) / scaleRatio;
-        double tileTop = (top - marginY) / scaleRatio;
-        double tileRight = (right + marginX) / scaleRatio;
-        double tileBottom = (bottom + marginY) / scaleRatio;
+        // 回転・傾きのある画像に写る地面は、画像より広い（どちらもなければ画像と同じ）。
+        // 回転・傾きがあるときは、線の切り抜きの丸め（最大 0.5 画素）で画像に入るタイルも候補に入れ、必要なものだけを IsNeeded で選ぶ
+        double rounding = camera.IsIdentity ? 0.0 : 0.5;
+        double tileLeft = (left + camera.GroundLeft - rounding) / scaleRatio;
+        double tileTop = (top + camera.GroundTop - rounding) / scaleRatio;
+        double tileRight = (left + camera.GroundRight + rounding) / scaleRatio;
+        double tileBottom = (top + camera.GroundBottom + rounding) / scaleRatio;
 
         int minTx = (int)Math.Floor(tileLeft / MercatorProjection.TileSize);
         int minTy = (int)Math.Floor(tileTop / MercatorProjection.TileSize);
@@ -209,17 +213,17 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
             return new SKRectI(Edge(EdgePosition(tx, left)), Edge(EdgePosition(ty, top)), Edge(EdgePosition(tx + 1, left)), Edge(EdgePosition(ty + 1, top)));
         }
 
-        // 回転した画像に入るタイルか。線をタイルの範囲で切り抜くスタイルでは、丸めた範囲だけが画像に入るタイルも、端の画素を受け持つ
+        // 画像に写るタイルか。線をタイルの範囲で切り抜くスタイルでは、丸めた範囲だけが画像に入るタイルも、端の画素を受け持つ
         bool IsNeeded(int tx, int ty)
         {
-            if (rotation.IsIdentity
-                || rotation.Intersects(EdgePosition(tx, left), EdgePosition(ty, top), EdgePosition(tx + 1, left), EdgePosition(ty + 1, top), width, height))
+            if (camera.IsIdentity
+                || camera.Intersects(EdgePosition(tx, left), EdgePosition(ty, top), EdgePosition(tx + 1, left), EdgePosition(ty + 1, top)))
             {
                 return true;
             }
 
             SKRectI bounds = TileBounds(tx, ty);
-            return activeStyle.ClipsLinesToTile && rotation.Intersects(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, width, height);
+            return activeStyle.ClipsLinesToTile && camera.Intersects(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
         }
 
         // タイルを、表示範囲の画素へ置く拡大率と位置を決める。物理ピクセルの値を画素密度で割り、論理ピクセル（キャンバスの拡大の前の座標）にする
@@ -305,8 +309,8 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
                 null);
         }
 
-        // 5. SkiaSharp によるキャンバス描画。面と線はキャンバスを回し、注記は位置だけを回して文字の向きを保つ
-        SKMatrix viewMatrix = rotation.CreateMatrix(logicalWidth, logicalHeight);
+        // 5. SkiaSharp によるキャンバス描画。面と線はキャンバスを回転・傾斜させ、注記は位置だけを変換して文字の向きを保つ
+        SKMatrix viewMatrix = camera.CreateMatrix(logicalWidth, logicalHeight);
         if (parallel is not null)
         {
             await DrawParallelAsync(parallel, canvas, loadedTiles, activeStyle, styleZoom, (float)pixelRatio, viewMatrix, cancellationToken).ConfigureAwait(false);
@@ -758,7 +762,7 @@ public sealed class VectorMapRenderer : IVectorMapRenderer, IVectorMapPrefetcher
     }
 
     // タイルの範囲（画像の物理ピクセル）で切り抜く。呼び出し側の Save と Restore の内側で呼ぶ。行列は元に戻すので、切り抜きだけが残る。
-    // 回転しているときは、整数の画素の頂点を回した四角形で切り抜く（隣のタイルと同じ頂点になるので、境目の画素は一方だけに属する）。
+    // 回転・傾きがあるときは、整数の画素の頂点を変換した四角形で切り抜く（隣のタイルと同じ頂点になるので、境目の画素は一方だけに属する）。
     // bandTop は、描画先が画像の一部の帯のときの、帯の先頭の行
     private static void ClipToTile(SKCanvas canvas, SKRectI bounds, float pixelRatio, SKMatrix viewMatrix, int bandTop)
     {

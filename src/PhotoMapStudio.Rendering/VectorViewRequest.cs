@@ -51,6 +51,20 @@ public sealed record VectorViewRequest(double CenterLatitude, double CenterLongi
     /// </remarks>
     public double Bearing { get; init; }
 
+    /// <summary><see cref="Pitch"/> に指定できる最大の値（60 度）。</summary>
+    public const double MaxPitch = 60.0;
+
+    /// <summary>
+    /// 地図を見下ろす傾き（度。真上から見るときが 0）。画像の中心の位置と縮尺は変わらず、上ほど遠く（小さく）、下ほど近く（大きく）写る。既定は 0。
+    /// 0 以上 <see cref="MaxPitch"/> 以下で指定する（範囲の外は <see cref="ArgumentOutOfRangeException"/>）。
+    /// </summary>
+    /// <remarks>
+    /// 地面だけを傾け、地名・施設名・記号は画像に対してまっすぐ、同じ大きさのまま描く。<see cref="Bearing"/> で回した地図を、画像の上の向きへ傾ける。
+    /// カメラから画像の中心までの距離は、画像の高さの 1.5 倍（縦の画角は約 36.9 度）で、地平線は画像に入らない。
+    /// 遠くまで写るため、傾きが大きいほど取得するタイルが増える。0 のときは、指定しない場合と画素単位で同じ画像になる。
+    /// </remarks>
+    public double Pitch { get; init; }
+
     /// <summary>描画対象のタイル配信元。リゾルバーを持つレンダラーが、配信元に応じて取得元とスタイルを選ぶ。</summary>
     public TileSource? TileSource { get; init; }
 

@@ -8,6 +8,7 @@
 
 ### Added
 
+- `PhotoMapStudio.Rendering` の `VectorViewRequest` に、地図を見下ろす傾き `Pitch`（度。真上が 0、最大 60）を追加した（PhotoGeoExplorer #502）。画像の中心の位置と縮尺は変わらず、上ほど遠く、下ほど近く写る。地名・施設名・記号はまっすぐ、同じ大きさのまま描く。取得するタイルは、画像に写る地面と重なるものだけにする。範囲の外の値は `ArgumentOutOfRangeException` になる。指定しない場合（0）の出力は変わらない。
 - `PhotoMapStudio.Rendering` の `VectorViewRequest` に、画像の上にする方位 `Bearing`（度。北が 0、東が 90）を追加した（PhotoGeoExplorer #475）。地図は画像の中心を軸に回り、地名・施設名・記号はまっすぐのまま、道路名は道路に沿って読める向きに描く。取得するタイルは、回転した画像の範囲と重なるものだけにする。有限でない値は `ArgumentOutOfRangeException` になる。指定しない場合（0）の出力は変わらない。
 - 共有 lint（`scottlz0310/.github` の `workflow-lint` と `data-lint`）を、commit 時（lefthook）と CI に導入した。ワークフローの構文と意味、JSON / YAML の構文を検査する。
 - `.gitattributes` を追加し、改行を LF に固定した（Windows でも作業ツリーを LF でチェックアウトする）。`.editorconfig` に `end_of_line = lf` を指定し、`dotnet format` も LF を期待するようにした。

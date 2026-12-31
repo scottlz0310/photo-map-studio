@@ -64,6 +64,7 @@
 
             <sizers:GridSplitter
                 Grid.Column="1"
+                AutomationProperties.Name="設定とプレビューの区切り線"
                 HorizontalAlignment="Stretch"
                 ResizeBehavior="PreviousAndNext"
                 ResizeDirection="Columns"
